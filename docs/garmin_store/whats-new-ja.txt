@@ -1,1 +1,1 @@
-0.1.1の試験対応機種にForerunnerとfēnixの登録済みモデルを追加しました。Forerunner 55／ForeAthlete 55の実機でテストしています。他の対応機種は実機未検証です。
+Forerunner 170／170 Musicを含め、Connect IQ API 3.2.0以上でData Fieldとスマホからのバックグラウンド受信に対応するスマートウォッチに配布対象を広げました。Forerunner 55／ForeAthlete 55の実機でテストしています。今回追加した機種は実機未検証です。
