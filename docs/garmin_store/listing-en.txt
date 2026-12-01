@@ -8,7 +8,7 @@ Start the Run within 12 hours of transfer. A Run started before the deadline rem
 
 To stop monitoring during a Run, use the stop command in the connected ARGUS phone app and wait for completion. The phone reports completion only after the watch confirms deletion. The watch display and alerts can take up to about 10 seconds to reflect the stop.
 
-Supported devices include Forerunner 55, 165, 245, 255, 265, 745, 945, 945 LTE, 955 and 965, plus listed variants of fēnix 5 Plus, 6, 7 and 8. See Compatible Devices for the exact models. GPS accuracy, battery, and operating-system constraints can affect detection and alerts. Check your map, compass, surroundings, and event rules. ARGUS is a safety aid.
+Compatible smartwatches support Connect IQ API 3.2.0 or later, Data Fields, and phone app messages in the background. They include the Forerunner 170 and 170 Music as well as Venu and Instinct models. See Compatible Devices for the exact models. GPS accuracy, battery, and operating-system constraints can affect detection and alerts. Check your map, compass, surroundings, and event rules. ARGUS is a safety aid.
 
 ARGUS phone app and setup guide
 https://argus-lp.vercel.app/
