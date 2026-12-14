@@ -807,7 +807,7 @@ class _GarminTransferPageState extends State<GarminTransferPage>
           ),
           const SizedBox(height: 8),
           Text(
-            '対象: Forerunner 55・165・255・265・945 LTE・955・965、fēnix 6・7・8',
+            'お使いの機種はConnect IQ StoreのARGUS対応機種一覧で確認できます。',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: _garminMuted,
                   fontWeight: FontWeight.w400,

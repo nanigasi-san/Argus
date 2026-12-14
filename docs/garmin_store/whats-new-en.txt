@@ -1,1 +1,1 @@
-Added listed Forerunner and fēnix models as experimental targets for 0.1.1. Tested on a physical Forerunner 55 / ForeAthlete 55. Other supported watches have not been tested on physical devices.
+Expanded support to smartwatches with Connect IQ API 3.2.0 or later that support Data Fields and phone app messages in the background, including Forerunner 170 and 170 Music. Tested on a physical Forerunner 55 / ForeAthlete 55. Newly added models have not been tested on physical devices.

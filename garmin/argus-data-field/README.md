@@ -8,7 +8,7 @@ Forerunner 55 / ForeAthlete 55では実機でテストしている。他の対�
 開発用manifestは0.6.0で、提出用manifestのバージョンだけを変更して書き出す。監視と削除ACKの実装は共通。
 初回の[0.1.0提出記録](../../docs/garmin_store/0.1.0_submission.md)と、[0.1.1の機種追加・提出記録](../../docs/garmin_store/2026-10-07_experimental_devices.md)を参照。
 
-Forerunner 55・165・245・255・265・745・945・945 LTE・955・965とfēnix 5 Plus・6・7・8向け。API下限は3.2.0。製品IDの一覧と初回セットアップは[対応機種ガイド](../../docs/garmin_supported_devices.md)を参照。Flutter ARGUS から送られた単一 Polygon（最大100頂点）を
+開発版では、Connect IQ API 3.2.0以上でData Fieldとスマホからのバックグラウンド受信を使えるスマートウォッチを対象とする。製品IDの一覧と初回セットアップは[対応機種ガイド](../../docs/garmin_supported_devices.md)を参照。Flutter ARGUS から送られた単一 Polygon（最大100頂点）を
 Connect IQ Background で受信し、Storageへ保存、読み戻しとAdler-32照合後にACKを返す。
 通常のRunのデータ画面へ追加し、Runのタイマー開始後にGPSが使える状態で
 境界の内外を監視する。上段には転送したファイル名を表示し、長い名前は省略する。

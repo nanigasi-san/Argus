@@ -1,6 +1,6 @@
 param(
     [string]$DeveloperKey = (Join-Path $env:USERPROFILE '.garmin/argus/developer_key.der'),
-    [string]$Version = '0.1.1',
+    [string]$Version = '0.1.2',
     [string]$OutputDirectory = 'build/garmin-store/multi-device'
 )
 

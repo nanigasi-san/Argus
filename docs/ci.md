@@ -13,6 +13,7 @@
 | Android Release | `.github/workflows/android_release.yml` | main CI 成功確認、署名AAB生成、Google Play production への公開要求 |
 
 テスト・ビルド・E2EはPRとmain pushで実行する。
+Flutterを使う検証ワークフローは、Android Releaseと同じFlutter 3.44.1に固定する。
 Android Build・iOS Buildと両E2E、Garmin Testsは手動実行にも対応する。
 Android Release はバージョンタグの push のみで起動する。
 
