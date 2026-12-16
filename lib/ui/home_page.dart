@@ -112,7 +112,7 @@ Future<void> _openPermissionSettings(
   );
 }
 
-class _HomeScrollableContent extends StatelessWidget {
+class _HomeScrollableContent extends StatefulWidget {
   const _HomeScrollableContent({
     required this.controller,
     required this.snapshot,
@@ -126,7 +126,71 @@ class _HomeScrollableContent extends StatelessWidget {
   final bool showNavigationDetails;
 
   @override
+  State<_HomeScrollableContent> createState() => _HomeScrollableContentState();
+}
+
+class _HomeScrollableContentState extends State<_HomeScrollableContent>
+    with SingleTickerProviderStateMixin {
+  static const _holdDuration = Duration(seconds: 5);
+  late final AnimationController _elapsed;
+
+  @override
+  void initState() {
+    super.initState();
+    // Keep a short arc visible until the finish timer fires.
+    _elapsed = AnimationController(
+      vsync: this,
+      duration: _holdDuration + const Duration(milliseconds: 100),
+      animationBehavior: AnimationBehavior.preserve,
+    );
+  }
+
+  Timer? _timer;
+  int? _pointer;
+
+  void _startHold(PointerDownEvent event) {
+    if (_pointer != null) return;
+    _pointer = event.pointer;
+    _elapsed.forward(from: 0);
+    _timer = Timer(_holdDuration, () {
+      _elapsed.value = 1;
+      unawaited(widget.controller.stopMonitoring());
+    });
+  }
+
+  void _release(PointerEvent event) {
+    if (event.pointer == _pointer && _timer?.isActive == true) _resetHold();
+  }
+
+  void _resetHold() {
+    _timer?.cancel();
+    _pointer = null;
+    _elapsed.reset();
+  }
+
+  @override
+  void didUpdateWidget(_HomeScrollableContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_pointer != null &&
+        (oldWidget.controller != widget.controller ||
+            !_isMonitoringStatus(widget.snapshot.status))) {
+      _resetHold();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _elapsed.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final snapshot = widget.snapshot;
+    final permissionCard = widget.permissionCard;
+    final showNavigationDetails = widget.showNavigationDetails;
     final isDeveloperMode = controller.developerMode;
     final isMonitoring = _isMonitoringStatus(snapshot.status);
     return LayoutBuilder(
@@ -139,7 +203,7 @@ class _HomeScrollableContent extends StatelessWidget {
                 children: [
                   const SizedBox(height: 8),
                   if (permissionCard != null) ...[
-                    permissionCard!,
+                    permissionCard,
                     const SizedBox(height: 16),
                   ],
                   Padding(
@@ -161,6 +225,7 @@ class _HomeScrollableContent extends StatelessWidget {
                         ],
                         const SizedBox(height: 20),
                         _LargeStatusDisplay(
+                          elapsed: isMonitoring ? _elapsed : null,
                           status: snapshot.status,
                           showCompass: showNavigationDetails,
                           targetBearingDeg: snapshot.bearingToBoundaryDeg,
@@ -184,8 +249,8 @@ class _HomeScrollableContent extends StatelessWidget {
                         const SizedBox(height: 12),
                         if (isMonitoring)
                           _HoldToFinishRaceButton(
-                            duration: const Duration(seconds: 5),
-                            onCompleted: controller.stopMonitoring,
+                            onDown: _startHold,
+                            onRelease: _release,
                           )
                         else
                           _BottomActions(
@@ -608,77 +673,11 @@ bool _isMonitoringStatus(LocationStateStatus status) {
       status == LocationStateStatus.gpsBad;
 }
 
-class _HoldToFinishRaceButton extends StatefulWidget {
-  const _HoldToFinishRaceButton({
-    required this.duration,
-    required this.onCompleted,
-  });
-
-  final Duration duration;
-  final Future<void> Function() onCompleted;
-
-  @override
-  State<_HoldToFinishRaceButton> createState() =>
-      _HoldToFinishRaceButtonState();
-}
-
-class _HoldToFinishRaceButtonState extends State<_HoldToFinishRaceButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  Timer? _finishTimer;
-  bool _completed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: widget.duration,
-    );
-  }
-
-  @override
-  void didUpdateWidget(covariant _HoldToFinishRaceButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // coverage:ignore-start
-    // The production button duration is constant; this keeps the state object
-    // correct if tests or future callers provide a different duration.
-    if (oldWidget.duration != widget.duration) {
-      _controller.duration = widget.duration;
-    }
-    // coverage:ignore-end
-  }
-
-  @override
-  void dispose() {
-    _finishTimer?.cancel();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _startHold() {
-    if (_completed) {
-      return;
-    }
-    _finishTimer?.cancel();
-    _finishTimer = Timer(widget.duration, () {
-      if (_completed) {
-        return;
-      }
-      _completed = true;
-      unawaited(widget.onCompleted());
-    });
-    _controller.forward(from: 0);
-  }
-
-  void _cancelHold() {
-    if (_completed) {
-      return;
-    }
-    _finishTimer?.cancel();
-    _finishTimer = null;
-    _controller.reverse();
-  }
+class _HoldToFinishRaceButton extends StatelessWidget {
+  const _HoldToFinishRaceButton(
+      {required this.onDown, required this.onRelease});
+  final void Function(PointerDownEvent) onDown;
+  final void Function(PointerEvent) onRelease;
 
   @override
   Widget build(BuildContext context) {
@@ -692,7 +691,8 @@ class _HoldToFinishRaceButtonState extends State<_HoldToFinishRaceButton>
     return Semantics(
       key: const Key('finish-race-button'),
       button: true,
-      label: '長押しでレース終了',
+      label: '5秒長押しでレース終了',
+      excludeSemantics: true,
       child: Material(
         color: baseColor,
         shape: RoundedRectangleBorder(
@@ -702,47 +702,29 @@ class _HoldToFinishRaceButtonState extends State<_HoldToFinishRaceButton>
         clipBehavior: Clip.antiAlias,
         child: Listener(
           behavior: HitTestBehavior.opaque,
-          onPointerDown: (_) => _startHold(),
-          onPointerUp: (_) => _cancelHold(),
-          onPointerCancel: (_) => _cancelHold(), // coverage:ignore-line
+          onPointerDown: onDown,
+          onPointerUp: onRelease,
+          onPointerCancel: onRelease, // coverage:ignore-line
           child: InkWell(
             splashColor: fillColor.withValues(alpha: 0.12),
             highlightColor: fillColor.withValues(alpha: 0.08),
-            child: AnimatedBuilder(
-              animation: _controller,
-              builder: (context, child) {
-                return Stack(
-                  children: [
-                    FractionallySizedBox(
-                      key: const Key('finish-race-progress-fill'),
-                      widthFactor: _controller.value,
-                      alignment: Alignment.centerLeft,
-                      child: Container(
-                        height: 52,
-                        color: fillColor.withValues(alpha: 0.86),
-                      ),
+            child: SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.stop_circle_outlined, color: textColor),
+                  const SizedBox(width: 8),
+                  Text(
+                    '長押しでレース終了',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: textColor,
+                      fontWeight: FontWeight.w800,
                     ),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.stop_circle_outlined, color: textColor),
-                          const SizedBox(width: 8),
-                          Text(
-                            '長押しでレース終了',
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: textColor,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -884,7 +866,9 @@ enum _QrGenerationNoticeAction {
 }
 
 class _LargeStatusDisplay extends StatelessWidget {
+  final Animation<double>? elapsed;
   const _LargeStatusDisplay({
+    required this.elapsed,
     required this.status,
     this.onTap,
     this.showCompass = false,
@@ -992,7 +976,7 @@ class _LargeStatusDisplay extends StatelessWidget {
         shape: BoxShape.circle,
         color: color.withValues(alpha: 0.15),
         border: Border.all(
-          color: color,
+          color: elapsed == null ? color : Colors.transparent,
           width: 4,
         ),
       ),
@@ -1005,6 +989,31 @@ class _LargeStatusDisplay extends StatelessWidget {
                 targetBearingDeg: targetBearingDeg,
                 deviceHeadingDeg: deviceHeadingDeg,
                 compassAvailable: compassAvailable,
+              ),
+            ),
+          if (elapsed != null)
+            Positioned.fill(
+              left: -2,
+              top: -2,
+              right: -2,
+              bottom: -2,
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: elapsed!,
+                  builder: (context, _) => CircularProgressIndicator(
+                    key: const Key('finish-race-ring'),
+                    value: 1 - elapsed!.value,
+                    color: color,
+                    strokeWidth: elapsed!.value == 0 ? 4 : 7,
+                    strokeCap: StrokeCap.butt,
+                    backgroundColor: elapsed!.value == 0
+                        ? Colors.transparent
+                        : Theme.of(context).colorScheme.surfaceContainerHighest,
+                    padding: EdgeInsets.zero,
+                    strokeAlign: CircularProgressIndicator.strokeAlignCenter,
+                    trackGap: 0,
+                  ),
+                ),
               ),
             ),
           Center(
