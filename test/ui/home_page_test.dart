@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:argus/app_controller.dart';
 import 'package:argus/geo/geo_model.dart';
 import 'package:argus/io/log_entry.dart';
+import 'package:argus/platform/location_service.dart' show LocationFix;
 import 'package:argus/platform/notifier.dart';
 import 'package:argus/platform/permission_coordinator.dart';
 import 'package:argus/state_machine/state.dart';
@@ -376,6 +377,102 @@ void main() {
     expect(find.text('ファイルを\n読み込む'), findsOneWidget);
     expect(find.text('QRコードを\n読み込む'), findsOneWidget);
   });
+
+  for (final developer in [false, true]) {
+    for (final reduced in [false, true]) {
+      testWidgets(
+          'finish stops live fixes after a full hold '
+          '(developer=$developer, reduced motion=$reduced)', (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(disableAnimations: reduced);
+        addTearDown(
+            tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+        final compass = FakeCompassService();
+        final controller = buildTestController(
+          hasGeoJson: true,
+          developerMode: developer,
+          compassService: compass,
+          permissionCoordinator: _GrantedPermissionCoordinator(),
+        );
+        addTearDown(compass.dispose);
+        addTearDown(controller.dispose);
+        final location = controller.locationService as FakeLocationService;
+        Future<void> fix(int second, double longitude) async {
+          location.add(LocationFix(
+            latitude: 0.5,
+            longitude: longitude,
+            accuracyMeters: 11.2,
+            timestamp: DateTime.utc(2026, 1, 1, 0, 0, second),
+            monitoringElapsed: Duration(seconds: second),
+          ));
+          compass.add(260 + second.toDouble());
+          await tester.pump();
+        }
+
+        await _pumpHome(tester, controller);
+        await _tapWaitStart(tester);
+        await tester.pumpAndSettle();
+        await fix(0, 0.0004);
+        await tester.pumpAndSettle();
+        expect(controller.isMonitoring, isTrue);
+        expect(controller.snapshot.status, LocationStateStatus.inner);
+        final button = find.byKey(const Key('finish-race-button'));
+        final center = tester.getCenter(button);
+        final fill = find.byKey(const Key('finish-race-progress-fill'));
+        double progress() =>
+            tester.widget<FractionallySizedBox>(fill).widthFactor!;
+        for (var i = 0; i < 2; i++) {
+          final early = await tester.startGesture(center);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 900));
+          expect(progress(), greaterThan(0));
+          await early.up();
+          await tester.pumpAndSettle();
+          expect(progress(), 0);
+          expect(controller.isMonitoring, isTrue);
+        }
+
+        final interrupted = await tester.startGesture(center);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 4900));
+        await interrupted.cancel();
+        await tester.pump();
+        await tester.pumpAndSettle();
+        await fix(1, 0.0006);
+        expect(controller.isMonitoring, isTrue);
+        expect(controller.snapshot.distanceToBoundaryM, closeTo(66.7, 1));
+
+        final hold = await tester.startGesture(center);
+        await tester.pump();
+        for (var second = 2; second <= 5; second++) {
+          await tester.pump(const Duration(seconds: 1));
+          await fix(second, 0.0004 + second * 0.00001);
+          expect(controller.snapshot.timestamp.second, second);
+        }
+        await tester.pump(const Duration(seconds: 2));
+        await hold.up();
+        // Broadcast stream cancellation can complete outside the fake clock.
+        for (var i = 0; i < 2 && !location.hasStopped; i++) {
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(controller.isMonitoring, isFalse);
+        expect(location.hasStopped, isTrue);
+        final stopped = controller.snapshot;
+        expect(stopped.status, LocationStateStatus.waitStart);
+        await fix(8, 1.01);
+        await fix(10, 1.01);
+        await tester.pumpAndSettle();
+        expect(controller.snapshot, same(stopped));
+        expect(find.text('スタート待機'), findsOneWidget);
+      });
+    }
+  }
 
   testWidgets('reduced motion keeps the five-second finish threshold',
       (tester) async {
