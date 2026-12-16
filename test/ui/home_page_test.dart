@@ -63,23 +63,46 @@ void main() {
     expect(find.textContaining('境界までの距離'), findsNothing);
   });
 
-  testWidgets('shows navigation details in developer mode', (tester) async {
+  testWidgets('inner compass follows developer mode independently of finish',
+      (tester) async {
+    final compass = FakeCompassService();
     final controller = buildTestController(
       hasGeoJson: true,
-      developerMode: true,
+      compassService: compass,
       snapshot: StateSnapshot(
         status: LocationStateStatus.inner,
         timestamp: DateTime.utc(2024, 1, 1),
-        distanceToBoundaryM: 12.3,
-        bearingToBoundaryDeg: 45,
+        horizontalAccuracyM: 11.2,
+        distanceToBoundaryM: 44,
+        bearingToBoundaryDeg: 205,
         geoJsonLoaded: true,
       ),
     );
-
+    addTearDown(compass.dispose);
+    addTearDown(controller.dispose);
     await _pumpHome(tester, controller);
+    final range = find.byKey(const Key('compassForwardRange'));
+    final finish = find.byKey(const Key('finish-race-button'));
+    expect(range, findsNothing);
+    expect(finish, findsOneWidget);
 
-    expect(find.textContaining('境界までの距離'), findsWidgets);
+    controller.setDeveloperMode(true);
+    compass.add(220);
+    await tester.pumpAndSettle();
+    expect(find.text('内側'), findsOneWidget);
+    expect(find.text('境界までの距離: 44 m'), findsOneWidget);
     expect(find.textContaining('方角'), findsWidgets);
+    expect(range, findsOneWidget);
+    expect(find.text('前へ'), findsOneWidget);
+    expect(finish, findsOneWidget);
+    expect(find.text('1分間音を停止する'), findsNothing);
+
+    controller.setDeveloperMode(false);
+    await tester.pumpAndSettle();
+    expect(find.text('内側'), findsOneWidget);
+    expect(range, findsNothing);
+    expect(find.text('前へ'), findsNothing);
+    expect(finish, findsOneWidget);
   });
 
   testWidgets('shows navigation details when state is OUTER', (tester) async {
@@ -352,6 +375,46 @@ void main() {
     expect(find.text('スタート待機'), findsOneWidget);
     expect(find.text('ファイルを\n読み込む'), findsOneWidget);
     expect(find.text('QRコードを\n読み込む'), findsOneWidget);
+  });
+
+  testWidgets('reduced motion keeps the five-second finish threshold',
+      (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final controller = buildTestController(
+      hasGeoJson: true,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.inner,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await _pumpHome(tester, controller);
+    final button = find.byKey(const Key('finish-race-button'));
+    final fill = find.byKey(const Key('finish-race-progress-fill'));
+    double progress() => tester.widget<FractionallySizedBox>(fill).widthFactor!;
+    await tester.ensureVisible(button);
+    final center = tester.getCenter(button);
+    final first = await tester.startGesture(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    debugPrint('Finish progress at 250 ms with reduced motion: ${progress()}');
+    expect(controller.snapshot.status, LocationStateStatus.inner);
+    await first.up();
+    await tester.pumpAndSettle();
+    expect(progress(), 0);
+    expect(controller.snapshot.status, LocationStateStatus.inner);
+
+    final retry = await tester.startGesture(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 4999));
+    expect(controller.snapshot.status, LocationStateStatus.inner);
+    await tester.pump(const Duration(milliseconds: 1));
+    await retry.up();
+    await tester.pumpAndSettle();
+    expect(controller.snapshot.status, LocationStateStatus.waitStart);
   });
 
   testWidgets('contact link shows snackbar when mail app cannot open',
