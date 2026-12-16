@@ -63,6 +63,8 @@ class _ArgusAppState extends State<ArgusApp> with WidgetsBindingObserver {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       unawaited(widget.controller.handleAppResumed());
+    } else if (state == AppLifecycleState.paused) {
+      unawaited(widget.controller.handleAppPaused());
     } else if (state == AppLifecycleState.detached) {
       // タスク終了時は監視と警報を停止する
       unawaited(widget.controller.handleAppTermination());
