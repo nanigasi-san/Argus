@@ -159,6 +159,49 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  bool _standbyRequested = false;
+  bool _foreground = true;
+  StreamSubscription<LocationFix>? _standby;
+  LocationFix? _latestFix;
+
+  void _syncStandby() {
+    final service = locationService;
+    if (!_standbyRequested ||
+        !_foreground ||
+        _isDisposed ||
+        !canStartMonitoring ||
+        isMonitoring ||
+        service is! StandbyLocationService) {
+      unawaited(_cancelStandby());
+      return;
+    }
+    if (_standby != null) return;
+    try {
+      _standby = service.standbyFixes().listen(
+            (fix) => _latestFix = fix,
+            onError: (Object error) {
+              _latestFix = null;
+              _logWarning('GPS', 'Standby location unavailable: $error');
+            },
+            onDone: () => _standby = null,
+          );
+    } catch (error) {
+      _logWarning('GPS', 'Standby location unavailable: $error');
+    }
+  }
+
+  Future<void> _cancelStandby() async {
+    final subscription = _standby;
+    _standby = null;
+    _latestFix = null;
+    await subscription?.cancel();
+  }
+
+  Future<void> handleAppPaused() {
+    _foreground = false;
+    return _cancelStandby();
+  }
+
   Future<void> startMonitoring() async {
     if (isAlarmPreviewPlaying) {
       await stopAlarmPreview();
@@ -169,14 +212,20 @@ class AppController extends ChangeNotifier {
     _monitoringPermissionState =
         await permissionCoordinator.refreshMonitoringPermissionState();
     if (!_monitoringPermissionState.canStartMonitoring) {
+      await _cancelStandby();
       _lastErrorMessage = _monitoringPermissionState.monitoringBlockedMessage;
       _logWarning('APP', _lastErrorMessage!);
       notifyListeners();
       return;
     }
 
+    final initial = _latestFix;
+    _standbyRequested = false;
+    await _cancelStandby();
     final result = await locationService.start(_config!);
     if (result.status != LocationServiceStartStatus.started) {
+      _standbyRequested = true;
+      _syncStandby();
       _lastErrorMessage = result.message ?? '位置情報の監視を開始できませんでした。';
       _logError('APP', _lastErrorMessage!);
       notifyListeners();
@@ -186,12 +235,34 @@ class AppController extends ChangeNotifier {
     stateMachine.resetMonitoring();
     await _subscription?.cancel();
     final runId = ++_monitoringRunId;
-    _subscription = locationService.stream.listen(
+    final subscription = locationService.stream.listen(
       (fix) => unawaited(_handleFix(fix, runId)),
     );
+    _subscription = subscription;
     _startCompass();
     _lastErrorMessage = null;
     _logInfo('APP', 'Monitoring started.');
+    // A standby fix must not advance the race's hysteresis clock.
+    if (initial != null) {
+      final age = DateTime.now().difference(initial.timestamp);
+      if (!age.isNegative && age <= const Duration(seconds: 2)) {
+        // Buffer live fixes while the initial fix is being logged.
+        subscription.pause();
+        try {
+          await _handleFix(
+              LocationFix(
+                latitude: initial.latitude,
+                longitude: initial.longitude,
+                timestamp: initial.timestamp,
+                accuracyMeters: initial.accuracyMeters,
+                monitoringElapsed: Duration.zero,
+              ),
+              runId);
+        } finally {
+          subscription.resume();
+        }
+      }
+    }
     notifyListeners();
   }
 
@@ -255,6 +326,8 @@ class AppController extends ChangeNotifier {
   Future<void> stopMonitoring() async {
     _monitoringRunId += 1;
     _clearAlarmSnooze();
+    _standbyRequested = false;
+    await _cancelStandby();
     await notifier.dismissOuterAlert();
     await _subscription?.cancel();
     _subscription = null;
@@ -280,6 +353,8 @@ class AppController extends ChangeNotifier {
   Future<void> handleAppTermination() async {
     _monitoringRunId += 1;
     _clearAlarmSnooze();
+    _standbyRequested = false;
+    await _cancelStandby();
     if (isAlarmPreviewPlaying) {
       await stopAlarmPreview();
     }
@@ -293,6 +368,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> handleAppResumed() async {
+    _foreground = true;
     await refreshMonitoringPermissionState();
     if (_snapshot.status != LocationStateStatus.outer || _isAlarmSnoozed) {
       return;
@@ -407,6 +483,8 @@ class AppController extends ChangeNotifier {
       _navigationEnabled = false;
       _lastErrorMessage = null;
       _logInfo('APP', 'GeoJSON loaded.', timestamp: _snapshot.timestamp);
+      _standbyRequested = true;
+      _syncStandby();
       notifyListeners();
     } on FormatException catch (e) {
       _lastErrorMessage = 'Failed to parse GeoJSON: ${e.message}';
@@ -483,6 +561,8 @@ class AppController extends ChangeNotifier {
       _lastErrorMessage = null;
       _logInfo('APP', 'GeoJSON loaded from QR code.',
           timestamp: _snapshot.timestamp);
+      _standbyRequested = true;
+      _syncStandby();
       notifyListeners();
       return true;
     } on GeoJsonQrException catch (e) {
@@ -796,6 +876,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    unawaited(_cancelStandby());
     _clearAlarmSnooze();
     _subscription?.cancel();
     _compassSubscription?.cancel();
@@ -846,6 +927,7 @@ class AppController extends ChangeNotifier {
   Future<void> refreshMonitoringPermissionState() async {
     _monitoringPermissionState =
         await permissionCoordinator.refreshMonitoringPermissionState();
+    _syncStandby();
     notifyListeners();
   }
 
@@ -874,6 +956,7 @@ class AppController extends ChangeNotifier {
       _lastErrorMessage = _monitoringPermissionState.monitoringBlockedMessage;
       _logWarning('APP', _lastErrorMessage!);
     }
+    _syncStandby();
     notifyListeners();
   }
 

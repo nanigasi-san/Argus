@@ -356,7 +356,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
-    expect(find.byKey(const Key('finish-race-progress-fill')), findsOneWidget);
+    expect(find.byKey(const Key('finish-race-ring')), findsOneWidget);
     await shortPress.up();
     await tester.pumpAndSettle();
 
@@ -422,9 +422,9 @@ void main() {
         expect(controller.snapshot.status, LocationStateStatus.inner);
         final button = find.byKey(const Key('finish-race-button'));
         final center = tester.getCenter(button);
-        final fill = find.byKey(const Key('finish-race-progress-fill'));
+        final fill = find.byKey(const Key('finish-race-ring'));
         double progress() =>
-            tester.widget<FractionallySizedBox>(fill).widthFactor!;
+            1 - tester.widget<CircularProgressIndicator>(fill).value!;
         for (var i = 0; i < 2; i++) {
           final early = await tester.startGesture(center);
           await tester.pump();
@@ -490,14 +490,15 @@ void main() {
     addTearDown(controller.dispose);
     await _pumpHome(tester, controller);
     final button = find.byKey(const Key('finish-race-button'));
-    final fill = find.byKey(const Key('finish-race-progress-fill'));
-    double progress() => tester.widget<FractionallySizedBox>(fill).widthFactor!;
+    final fill = find.byKey(const Key('finish-race-ring'));
+    double progress() =>
+        1 - tester.widget<CircularProgressIndicator>(fill).value!;
     await tester.ensureVisible(button);
     final center = tester.getCenter(button);
     final first = await tester.startGesture(center);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    debugPrint('Finish progress at 250 ms with reduced motion: ${progress()}');
+    expect(progress(), closeTo(250 / 5100, .001));
     expect(controller.snapshot.status, LocationStateStatus.inner);
     await first.up();
     await tester.pumpAndSettle();
@@ -507,6 +508,7 @@ void main() {
     final retry = await tester.startGesture(center);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 4999));
+    expect(progress(), closeTo(4999 / 5100, .001));
     expect(controller.snapshot.status, LocationStateStatus.inner);
     await tester.pump(const Duration(milliseconds: 1));
     await retry.up();

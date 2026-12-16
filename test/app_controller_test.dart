@@ -536,6 +536,73 @@ void main() {
       expect(controller.lastErrorMessage, contains('常に許可'));
     });
 
+    test('standby warms GPS without starting the race or writing fixes',
+        () async {
+      final controller = _buildController(
+          permissionCoordinator: _GrantedPermissionCoordinator());
+      addTearDown(controller.dispose);
+      final gps = controller.locationService as FakeLocationService;
+      final logger = controller.logger as FakeEventLogger;
+      await controller.initialize();
+      expect(gps.standby.hasListener, isFalse);
+      await controller.reloadGeoJsonFromPicker();
+      expect(gps.standby.hasListener, isTrue);
+      await controller.handleAppPaused();
+      expect(gps.standby.hasListener, isFalse);
+      await controller.handleAppResumed();
+      expect(gps.standby.hasListener, isTrue);
+      gps.standby.add(LocationFix(
+          latitude: .5,
+          longitude: .5,
+          timestamp: DateTime.now(),
+          accuracyMeters: 5));
+      expect(controller.snapshot.status, LocationStateStatus.waitStart);
+      expect(controller.isMonitoring, isFalse);
+      expect(logger.fixes, isEmpty);
+      await controller.startMonitoring();
+      expect(gps.standby.hasListener, isFalse);
+      expect(gps.startCount, 1);
+      expect(controller.snapshot.status, LocationStateStatus.inner);
+      expect(logger.fixes.single.monitoringElapsed, Duration.zero);
+      await controller.stopMonitoring();
+      await controller.handleAppResumed();
+      expect(gps.standby.hasListener, isFalse);
+    });
+
+    test('standby waits for permission and stops on disposal', () async {
+      final controller = _buildController(
+        permissionCoordinator: _TrackingPermissionCoordinator(
+          refreshState: const MonitoringPermissionState.unknown(),
+        ),
+      );
+      final gps = controller.locationService as FakeLocationService;
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      expect(gps.standby.hasListener, isFalse);
+      await controller.completeMonitoringPermissionSetup();
+      expect(gps.standby.hasListener, isTrue);
+      controller.dispose();
+      expect(gps.standby.hasListener, isFalse);
+    });
+
+    test('stale standby fix is discarded at start', () async {
+      final controller = _buildController(
+          permissionCoordinator: _GrantedPermissionCoordinator());
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      final gps = controller.locationService as FakeLocationService;
+      gps.standby.add(LocationFix(
+          latitude: .5,
+          longitude: .5,
+          timestamp: DateTime.now().subtract(const Duration(seconds: 3)),
+          accuracyMeters: 5));
+      await controller.startMonitoring();
+      expect((controller.logger as FakeEventLogger).fixes, isEmpty);
+      expect(controller.isMonitoring, isTrue);
+      await controller.stopMonitoring();
+    });
+
     test('loading new GeoJSON resets to init and stops alarm', () async {
       final config = _testConfig();
       final stateMachine = StateMachine(config: config);
@@ -1920,6 +1987,7 @@ class _FailingPathProviderPlatform extends PathProviderPlatform {
 }
 
 class FakeEventLogger extends EventLogger {
+  final fixes = <LocationFix>[];
   final List<StateSnapshot> stateChanges = <StateSnapshot>[];
 
   @override
@@ -1930,6 +1998,7 @@ class FakeEventLogger extends EventLogger {
 
   @override
   Future<String> logLocationFix(LocationFix fix) async {
+    fixes.add(fix);
     return 'logged';
   }
 }
@@ -1948,7 +2017,11 @@ class _BlockingLocationLogger extends FakeEventLogger {
   }
 }
 
-class FakeLocationService implements LocationService {
+class FakeLocationService implements StandbyLocationService {
+  final standby = StreamController<LocationFix>.broadcast(sync: true);
+  @override
+  Stream<LocationFix> standbyFixes() => standby.stream;
+
   FakeLocationService();
 
   final StreamController<LocationFix> _controller =
