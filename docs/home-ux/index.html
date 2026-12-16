@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="ja">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Argus｜開始と終了の操作</title>
+  <script>
+    const ideas = [
+      [
+        "残り秒数を指の上に出す",
+        "円の中心に「開始」と再生マークを置きます。タップするとマークが消え、現在地の状態に切り替わります。",
+        "終了ボタンのすぐ上に残り秒数を表示します。押している間は細い線が左から伸び、指を離すと「監視を続けます」と表示されます。",
+        "指でボタンの中央が隠れても、あと何秒か分かります。",
+      ],
+      [
+        "円の縁で進み具合を示す",
+        "開始前は円を太い線で囲みます。監視が始まると線が細くなり、押せる状態と区別できます。",
+        "下のボタンを押すと、円の外側に紺色の線が時計回りに伸びます。状態を示す色と文字は変わりません。",
+        "中央を見たまま終了までの時間を確認できます。方位案内を使う場合は、その外側に線を置きます。",
+      ],
+      [
+        "5秒を一目盛りずつ数える",
+        "開始前は白い円の中に再生マークを大きく表示します。監視中は円全体が状態に応じた色に変わります。",
+        "押し始めると、終了ボタンの上にある5つの目盛りが1秒ごとに左から埋まります。途中で離すと全て空に戻ります。",
+        "連続した動きを追わずに、何秒押したか数えられます。",
+      ],
+      [
+        "親指を置く場所を示す",
+        "円の下半分に「タップで開始」を配置します。円のどこを押しても開始できます。",
+        "終了ボタンの右端に親指を置く丸印を付け、左側に秒数を表示します。ボタン全体で長押しを受け付けます。",
+        "右手で持つと文字を隠さずに押せます。左手で使う場合は左右を入れ替えます。",
+      ],
+      [
+        "残り時間に合わせて線を縮める",
+        "開始前は円の中央に「タップ」、その下に「監視を開始」と表示します。監視中は操作の案内が消えます。",
+        "押した瞬間に横線が表示され、両端から中央に向かって短くなります。残り秒数も同時に減ります。",
+        "残った線の長さが残り時間を示します。押す前は線を隠し、終了済みと誤解するのを防ぎます。",
+      ],
+      [
+        "指を上にずらして取り消す",
+        "円を押すと小さく沈み、円の中で離すと監視が始まります。外にずらして離すと開始を取り消せます。",
+        "終了ボタンを押すと上に取消欄が現れます。指をそこまで動かすか、5秒たつ前に離すと取り消せます。",
+        "取り消す方法を操作中に確認できます。縦スクロールと競合しないか、実機で確認が必要です。",
+      ],
+      [
+        "最後の1秒を振動で知らせる",
+        "円の中央に開始マークを置きます。監視が始まった時点で短く1回振動します。",
+        "4秒で短く1回、終了を確認した時点で2回振動します。画面には残り時間と、最後の1秒に「まもなく終了」と表示します。",
+        "画面を見続けずに済みます。警報中は振動の合図を省き、警報と区別します。",
+      ],
+      [
+        "終了前にもう一度確認する",
+        "「監視を開始」をタップすると、円の中に監視中の表示が加わります。",
+        "下の「終了を選ぶ」をタップすると、同じ位置に「5秒押して終了」と「戻る」が並びます。長押しを途中でやめると最初の表示に戻ります。",
+        "偶然触れ続けても終了しません。終了にはタップが1回増えます。",
+      ],
+    ];
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #edf1f5;
+      color: #152943;
+      font:
+        15px/1.75 "Yu Gothic UI",
+        sans-serif;
+      margin: 0 auto;
+      padding: 40px 24px;
+      max-width: 1160px;
+    }
+    header,
+    article {
+      padding: 32px;
+      background: white;
+      border-radius: 22px;
+      margin-bottom: 20px;
+    }
+    header {
+      background: #122940;
+      color: white;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0 0 12px;
+    }
+    h1 {
+      font-size: 32px;
+    }
+    h2 {
+      font-size: 24px;
+    }
+    small,
+    summary,
+    b {
+      color: #146399;
+      font-weight: 700;
+    }
+    header small {
+      color: #91d9ff;
+      letter-spacing: 3px;
+    }
+    summary {
+      cursor: pointer;
+      padding: 10px;
+    }
+    nav,
+    .shots,
+    .pair {
+      display: flex;
+      gap: 14px;
+      justify-content: center;
+    }
+    nav {
+      flex-wrap: wrap;
+      margin: 22px auto;
+    }
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+    nav a,
+    button {
+      border: 0;
+      border-radius: 12px;
+      background: white;
+      color: #164e7c;
+      font-weight: bold;
+      padding: 8px 16px;
+      cursor: pointer;
+    }
+    article {
+      display: grid;
+      grid-template-columns: 54% 1fr;
+      gap: 32px;
+      align-items: center;
+      break-inside: avoid;
+    }
+    aside {
+      background: #eff6fb;
+      border-radius: 12px;
+      padding: 14px;
+      margin-top: 18px;
+    }
+    figure {
+      margin: 0;
+      text-align: center;
+      flex: 1;
+    }
+    img {
+      width: 100%;
+      border-radius: 14px;
+      box-shadow: 0 2px 9px #132d4622;
+    }
+    figcaption {
+      font-weight: bold;
+      margin: 8px;
+      color: #526780;
+      font-size: 13px;
+    }
+    .shots {
+      max-width: 840px;
+      margin: auto;
+    }
+    section {
+      margin: 22px 0;
+    }
+    article small {
+      letter-spacing: 1px;
+    }
+    button {
+      font: inherit;
+      font-weight: bold;
+      background: #e6eff6;
+    }
+  </style>
+  <body>
+    <header>
+      <small>ARGUS　 /　 HOME　 01 — 08</small>
+      <h1>監視を始める、レースを終える</h1>
+      中央の円で開始し、下のボタンを5秒押すと終了します。8案とも通信は不要です。<br />まずは案01をおすすめします。指の上に残り秒数が出るので、中央の状態表示を隠さずに終了までの時間を確認できます。
+    </header>
+    <details open>
+      <summary>現行版のスクリーンショットを見る・閉じる</summary>
+      <div class="shots"></div>
+    </details>
+    <div class="guide">
+      <p>
+        Androidエミュレーター（API
+        36）でテスト用の位置情報を使って撮影しました。長押し中の緑の十字はテスト時のタッチ位置です。
+      </p>
+      <p>
+        以下は操作部分の拡大案です。右の画面の濃紺のボタンを押し続けるか、再生ボタンで5秒間の変化を確認できます。開始操作、振動、案08の確認操作は説明のみです。
+      </p>
+      <p>
+        全案で、ゲージと終了判定に同じ経過時間を使います。5秒未満で離すと監視が続き、終了処理が完了してから「終了しました」と表示されます。
+      </p>
+    </div>
+    <nav></nav>
+    <main></main>
+    <script>
+      document.querySelector(".shots").innerHTML = [
+        "ready",
+        "active",
+        "holding",
+      ]
+        .map(
+          (s, i) =>
+            `<figure><figcaption>${["開始前", "監視中", "長押し中"][i]}</figcaption><a href="${s}.png"><img src="${s}.png"></a></figure>`,
+        )
+        .join("");
+    </script>
+    <style>
+      .screen {
+        background: #f7f9fc;
+        border: 1px solid #d9e2eb;
+        border-radius: 20px;
+        padding: 15px 12px 18px;
+        font-size: 13px;
+        user-select: none;
+        position: relative;
+      }
+      .disc {
+        width: 82%;
+        aspect-ratio: 1;
+        margin: 14px auto 0;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        background: #1469c4;
+        color: white;
+        line-height: 1.4;
+        box-shadow: 0 5px 0 #0d4e94;
+        position: relative;
+        font-weight: bold;
+      }
+      .disc em {
+        font-style: normal;
+      }
+      .disc strong {
+        font-size: 29px;
+      }
+      .v2 .disc strong,
+      .v8 .disc strong {
+        font-size: 23px;
+      }
+      .disc span {
+        letter-spacing: 2px;
+        font: 700 13px Arial;
+        letter-spacing: 2px;
+        margin: 5px;
+      }
+      .live .disc {
+        background: #dcf6e6;
+        color: #116236;
+        box-shadow: none;
+        border: 3px solid #299457;
+      }
+      .bar,
+      .file {
+        height: 50px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 13px;
+        gap: 8px;
+      }
+      .bar {
+        color: white;
+        background: #193650;
+        position: relative;
+        touch-action: none;
+        overflow: hidden;
+        cursor: pointer;
+        font-weight: bold;
+      }
+      .file {
+        border: 1px solid #becfdd;
+        color: #344c63;
+      }
+      .meter {
+        height: 48px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: bold;
+        font-size: 15px;
+        gap: 4px;
+      }
+      .bar:after {
+        content: "";
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        width: var(--p);
+        background: #68daf2;
+        height: 5px;
+      }
+      .v2 .disc,
+      .v3 .disc {
+        background: white;
+        color: #1364bd;
+        box-shadow: 0 0 0 6px #1364bd;
+      }
+      .v2 .live .disc {
+        box-shadow: none;
+        border-width: 1px;
+        color: #116236;
+        background: #dcf6e6;
+      }
+      .v2 .live .disc:before {
+        content: "";
+        position: absolute;
+        inset: -9px;
+        border-radius: 50%;
+        background: conic-gradient(#173653 var(--p), #dce4ec 0);
+        mask: radial-gradient(closest-side, transparent 93%, black 94%);
+      }
+      .v3 .live .disc,
+      .v7 .live .disc {
+        background: #167144;
+        color: white;
+        border: none;
+        box-shadow: none;
+      }
+      .v3 i,
+      .v5 i {
+        height: 10px;
+        flex: 1;
+        border-radius: 4px;
+        background: #d8e2eb;
+      }
+      .v3 i.on,
+      .v5 i {
+        background: #1469c4;
+      }
+      .v4 .disc strong {
+        font-size: 21px;
+      }
+      .v4 .disc em,
+      .v8 .disc em {
+        font-style: normal;
+        border-radius: 24px;
+        background: white;
+        color: #175aa2;
+        padding: 7px 14px;
+        margin-top: 14px;
+      }
+      .v4 .bar {
+        justify-content: space-between;
+        padding: 0 9px 0 18px;
+      }
+      .bar i {
+        border-radius: 100%;
+        width: 34px;
+        height: 34px;
+        border: 2px solid white;
+        display: grid;
+        place-items: center;
+        font-style: normal;
+      }
+      .v5 .meter {
+        flex-direction: column;
+        padding: 4px;
+      }
+      .v5 i {
+        flex: none;
+        height: 5px;
+      }
+      .v6 .disc:active {
+        transform: scale(0.95);
+      }
+      .v6 .meter {
+        color: #984216;
+        font-size: 13px;
+      }
+      .v7 .disc strong {
+        font-size: 34px;
+      }
+      .v8 .bar {
+        margin-right: 58px;
+      }
+      .v8 .live:after {
+        content: "戻る";
+        position: absolute;
+        bottom: 18px;
+        right: 12px;
+        line-height: 50px;
+        width: 52px;
+        background: #e2ebf4;
+        border-radius: 12px;
+      }
+      .v2 .bar:after,
+      .v3 .bar:after,
+      .v5 .bar:after {
+        display: none;
+      }
+      @media (max-width: 920px) {
+        article {
+          grid-template-columns: 1fr;
+        }
+        .pair {
+          max-width: 540px;
+          margin: auto;
+          width: 100%;
+        }
+      }
+      @media (max-width: 560px) {
+        body {
+          padding: 10px;
+        }
+        article,
+        header {
+          padding: 14px;
+        }
+        .pair,
+        .shots {
+          gap: 5px;
+        }
+        .screen {
+          padding: 10px 4px;
+          font-size: 10px;
+        }
+        .disc strong,
+        .v7 .disc strong,
+        .v4 .disc strong {
+          font-size: 18px !important;
+        }
+        .meter,
+        .v6 .meter,
+        figcaption {
+          font-size: 11px;
+        }
+        .v8 .live:after {
+          bottom: 10px;
+          right: 4px;
+        }
+        .v4 .bar {
+          padding: 4px;
+        }
+        h1 {
+          font-size: 23px;
+        }
+      }
+    </style>
+    <script>
+      const starts = [
+        "▶ 開始",
+        "監視を開始",
+        "▶",
+        "監視開始",
+        "タップ",
+        "開始",
+        "▶",
+        "監視を開始",
+      ];
+      const sub = [
+        "タップしてください",
+        "タップしてください",
+        "監視を開始",
+        "タップで開始",
+        "監視を開始",
+        "円の中で離す",
+        "タップで開始",
+        "タップしてください",
+      ];
+      ideas.forEach(([title, start, end, note], j) => {
+        const n = j + 1,
+          id = "0" + n;
+        document.querySelector("nav").innerHTML +=
+          '<a href="#v' + n + '">' + id + "</a>";
+        const card = document.createElement("article");
+        card.id = "v" + n;
+        card.className = card.id;
+        card.innerHTML = `<div class="pair"><figure><figcaption>開始前</figcaption><div class="screen">◎ GPS精度 — m　／　core_square<div class="disc"><strong>${starts[j]}</strong><em>${sub[j]}</em></div><div class="meter"></div><div class="file">ファイルを選択　｜　QR</div></div></figure>
+ <figure><figcaption>長押し中</figcaption><div class="screen live">◎ GPS精度 5.0 m　／　core_square<div class="disc"><span>INNER</span><strong>内側</strong>${n === 8 ? "<em>監視中</em>" : ""}</div><div class="meter"></div><div class="bar"></div></div></figure></div>
+ <div><small>案 ${id}　${j ? "" : "／ おすすめ"}</small><h2>${title}</h2><b>開始</b><p>${start}</p><b>終了</b><p>${end}</p><aside>${note}</aside><br><button>5秒間の表示を再生</button> <button class="idle">押す前を見る</button></div>`;
+        document.querySelector("main").append(card);
+        const box = card.querySelector(".live"),
+          bar = box.querySelector(".bar"),
+          meter = box.querySelector(".meter"),
+          label = card.querySelectorAll("figcaption")[1];
+        let frame, reset, begin;
+        function draw(t) {
+          const s = Math.ceil(5 - t),
+            left = "あと " + s + " 秒";
+          box.style.setProperty("--p", t * 20 + "%");
+          label.textContent = "長押し中 ・ " + Math.floor(t) + " 秒経過";
+          meter.innerHTML = [
+            left,
+            left,
+            Array.from(
+              { length: 5 },
+              (_, k) =>
+                '<i class="' + (k < Math.floor(t) ? "on" : "") + '"></i>',
+            ).join(""),
+            "右端に指を置く",
+            left + '<i style="width:' + (100 - t * 20) + '%"></i>',
+            "↑ ここまで動かすと取消",
+            s === 1 ? "まもなく終了" : left,
+            left,
+          ][j];
+          bar.innerHTML = [
+            "■　離すと取消",
+            "■　離すと取消",
+            left + "　｜　終了",
+            left + "<i>■</i>",
+            "■　離すと取消",
+            left + "　離すと取消",
+            "■　" + left,
+            "■　終了",
+          ][j];
+        }
+        function finish(done) {
+          pointer = null;
+          cancelAnimationFrame(frame);
+          label.textContent = done ? "終了後" : "取り消し後";
+          meter.textContent = done ? "レース終了" : "監視を続けます";
+          bar.textContent = done ? "✓　終了しました" : "5秒押して終了";
+          box.style.setProperty("--p", done ? "100%" : "0%");
+          box.querySelector(".disc").style.visibility = done ? "hidden" : "";
+          reset = setTimeout(() => {
+            box.querySelector(".disc").style.visibility = "";
+            draw(2);
+          }, 1600);
+        }
+        function play() {
+          clearTimeout(reset);
+          cancelAnimationFrame(frame);
+          box.querySelector(".disc").style.visibility = "";
+          begin = performance.now();
+          function tick() {
+            const t = (performance.now() - begin) / 1000;
+            if (t >= 5) return finish(true);
+            draw(t);
+            frame = requestAnimationFrame(tick);
+          }
+          tick();
+        }
+        card.querySelector("button").onclick = () => {
+          pointer = null;
+          play();
+        };
+        card.querySelector(".idle").onclick = () => {
+          cancelAnimationFrame(frame);
+          clearTimeout(reset);
+          pointer = null;
+          box.querySelector(".disc").style.visibility = "";
+          box.style.setProperty("--p", "0%");
+          label.textContent = n === 8 ? "終了を選んだ後" : "監視中";
+          meter.textContent = "";
+          bar.innerHTML = n === 4 ? "5秒押して終了<i>■</i>" : "5秒押して終了";
+        };
+        let pointer;
+        bar.onpointerdown = (e) => {
+          if (pointer != null) return;
+          pointer = e.pointerId;
+          bar.setPointerCapture(pointer);
+          play();
+        };
+        bar.onpointerup = bar.onpointercancel = (e) => {
+          if (e.pointerId === pointer) {
+            pointer = null;
+            finish(performance.now() - begin >= 5000);
+          }
+        };
+        bar.onpointermove = (e) => {
+          if (
+            n === 6 &&
+            pointer === e.pointerId &&
+            e.clientY < meter.getBoundingClientRect().bottom
+          ) {
+            pointer = null;
+            finish(performance.now() - begin >= 5000);
+          }
+        };
+        draw(2);
+      });
+      if (location.search === "?print=1") {
+        document
+          .querySelectorAll("header,nav,details,.guide,button")
+          .forEach((el) => el.remove());
+        document.body.style.paddingTop = "10px";
+      }
+    </script>
+  </body>
+</html>
