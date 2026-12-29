@@ -261,9 +261,9 @@ void main() {
       await tester.pumpWidget(
         ChangeNotifierProvider.value(
           value: incompleteController,
-          child: const MaterialApp(
+          child: MaterialApp(
             debugShowCheckedModeBanner: false,
-            home: SettingsPage(),
+            home: SettingsPage(key: UniqueKey()),
           ),
         ),
       );
