@@ -324,7 +324,7 @@ void main() {
       await notifier.updateBadge(LocationStateStatus.near);
 
       expect(notifications.initializeCount, 1);
-      expect(notifications.ensureChannelCount, 2);
+      expect(notifications.ensureChannelCount, 4);
       expect(notifications.lastInitializationSettings?.iOS, isNotNull);
       expect(
         notifications.lastInitializationSettings?.iOS?.requestAlertPermission,
@@ -338,7 +338,7 @@ void main() {
         notifications.lastInitializationSettings?.iOS?.requestSoundPermission,
         isFalse,
       );
-      final channel = notifications.channels.first;
+      final channel = notifications.channels[0];
       expect(channel.id, 'argus_alerts_visual_v2');
       expect(channel.name, 'ARGUS警告');
       expect(channel.description, 'ジオフェンスの安全エリアから離れたときに通知します。');
@@ -346,13 +346,100 @@ void main() {
       expect(channel.playSound, isFalse);
       expect(channel.enableVibration, isFalse);
       expect(channel.sound, isNull);
-      final garminChannel = notifications.channels.last;
+      final garminChannel = notifications.channels[1];
       expect(garminChannel.id, 'argus_garmin_transfer_v1');
       expect(garminChannel.name, 'GARMINへの転送');
       expect(garminChannel.importance, Importance.high);
-      expect(notifications.calls,
-          ['initialize', 'ensureAndroidChannel', 'ensureAndroidChannel']);
+      final monitoringChannel = notifications.channels[2];
+      expect(monitoringChannel.id, 'argus_monitoring_ongoing_v1');
+      expect(monitoringChannel.name, 'ARGUSレース監視中');
+      expect(monitoringChannel.importance, Importance.defaultImportance);
+      expect(monitoringChannel.playSound, isFalse);
+      expect(monitoringChannel.enableVibration, isFalse);
+      expect(monitoringChannel.showBadge, isFalse);
+      final reminderChannel = notifications.channels[3];
+      expect(reminderChannel.id, 'argus_monitoring_reminder_v1');
+      expect(reminderChannel.name, 'ARGUS切り忘れ通知');
+      expect(reminderChannel.importance, Importance.high);
+      expect(notifications.calls, [
+        'initialize',
+        'ensureAndroidChannel',
+        'ensureAndroidChannel',
+        'ensureAndroidChannel',
+        'ensureAndroidChannel',
+      ]);
       expect(notifier.badgeState.value, LocationStateStatus.near);
+    });
+
+    test(
+        'showMonitoringNotification configures Android ongoing lock-screen and iOS silent list notifications and dismisses them',
+        () async {
+      final notifications = FakeLocalNotificationsClient();
+      final notifier = Notifier(
+        notificationsClient: notifications,
+        alarmPlayer: FakeAlarmPlayer(),
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+
+      await notifier.showMonitoringNotification();
+      expect(notifications.shownIds, [Notifier.monitoringNotificationId]);
+      final call = notifications.showCalls.single;
+      expect(call.title, 'レース中');
+      expect(call.body, 'ARGUSが位置情報を監視しています');
+      final android = call.details.android!;
+      expect(android.channelId, 'argus_monitoring_ongoing_v1');
+      expect(android.ongoing, isTrue);
+      expect(android.autoCancel, isFalse);
+      expect(android.playSound, isFalse);
+      expect(android.enableVibration, isFalse);
+      expect(android.onlyAlertOnce, isTrue);
+      expect(android.visibility, NotificationVisibility.public);
+      expect(android.usesChronometer, isTrue);
+
+      final ios = call.details.iOS!;
+      expect(ios.presentBanner, isFalse);
+      expect(ios.presentList, isTrue);
+      expect(ios.presentSound, isFalse);
+      expect(ios.presentBadge, isFalse);
+      expect(ios.interruptionLevel, InterruptionLevel.passive);
+
+      await notifier.dismissMonitoringNotification();
+      expect(notifications.cancelledIds, [Notifier.monitoringNotificationId]);
+    });
+
+    test(
+        'showForgottenMonitoringReminder sends alert notification and dismisses it',
+        () async {
+      final notifications = FakeLocalNotificationsClient();
+      final notifier = Notifier(
+        notificationsClient: notifications,
+        alarmPlayer: FakeAlarmPlayer(),
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+
+      await notifier.showForgottenMonitoringReminder();
+      expect(
+        notifications.shownIds,
+        [Notifier.forgottenReminderNotificationId],
+      );
+      final call = notifications.showCalls.single;
+      expect(call.title, 'アプリを切り忘れていませんか？');
+      expect(call.body, contains('3時間'));
+      final android = call.details.android!;
+      expect(android.channelId, 'argus_monitoring_reminder_v1');
+      expect(android.importance, Importance.high);
+      expect(android.visibility, NotificationVisibility.public);
+      final ios = call.details.iOS!;
+      expect(ios.presentBanner, isTrue);
+      expect(ios.presentList, isTrue);
+      expect(ios.presentSound, isTrue);
+      expect(ios.interruptionLevel, InterruptionLevel.active);
+
+      await notifier.dismissForgottenMonitoringReminder();
+      expect(
+        notifications.cancelledIds,
+        [Notifier.forgottenReminderNotificationId],
+      );
     });
 
     test(

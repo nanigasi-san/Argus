@@ -1064,7 +1064,7 @@ void main() {
 
       await controller.stopMonitoring();
 
-      expect(notifications.cancelledIds, [1001]);
+      expect(notifications.cancelledIds, [1003, 1001]);
       expect(alarm.stopCount, 1);
       expect(vibration.stopCount, 1);
       expect(locationService.stopped, isTrue);
@@ -1143,7 +1143,8 @@ void main() {
       logger.allowLocationLog.complete();
       await Future<void>.delayed(Duration.zero);
 
-      expect(notifications.shownIds, isEmpty);
+      expect(notifications.shownIds, [Notifier.monitoringNotificationId]);
+      expect(notifications.shownIds, isNot(contains(Notifier.outerNotificationId)));
       expect(alarm.playCount, 0);
       expect(vibration.startCount, 0);
       expect(alarm.stopCount, 1);
@@ -1186,7 +1187,7 @@ void main() {
 
       await controller.stopMonitoring();
       expect(controller.isAlarmSnoozed, isFalse);
-      expect(notifications.cancelledIds, [1001]);
+      expect(notifications.cancelledIds, [1003, 1001]);
       expect(alarm.stopCount, 2);
       expect(vibration.stopCount, 2);
 
@@ -1233,7 +1234,7 @@ void main() {
       await controller.handleAppTermination();
 
       expect(locationService.stopped, isTrue);
-      expect(notifications.cancelledIds, [1001]);
+      expect(notifications.cancelledIds, [1003, 1001]);
       expect(alarm.stopCount, 1);
       expect(vibration.stopCount, 1);
       expect(controller.isAlarmSnoozed, isFalse);
@@ -2192,6 +2193,138 @@ void main() {
       expect(controller.geoJsonFileName, 'second.geojson');
       final files = tempDir.listSync().whereType<File>().toList();
       expect(files.length, 1);
+    });
+
+    test(
+        'monitoring shows lock-screen notification on start and dismisses on stop/termination',
+        () async {
+      final notifications = FakeLocalNotificationsClient();
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: FakeLocationService(),
+        fileManager: FakeFileManager(config: _testConfig()),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: notifications,
+          alarmPlayer: FakeAlarmPlayer(),
+          vibrationPlayer: FakeVibrationPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      expect(
+        notifications.shownIds.contains(Notifier.monitoringNotificationId),
+        isFalse,
+      );
+
+      await controller.startMonitoring();
+      expect(
+        notifications.shownIds,
+        contains(Notifier.monitoringNotificationId),
+      );
+
+      await controller.stopMonitoring();
+      expect(
+        notifications.cancelledIds,
+        contains(Notifier.monitoringNotificationId),
+      );
+
+      notifications.shownIds.clear();
+      notifications.cancelledIds.clear();
+      await controller.startMonitoring();
+      expect(notifications.shownIds, [Notifier.monitoringNotificationId]);
+      await controller.handleAppTermination();
+      expect(
+        notifications.cancelledIds,
+        contains(Notifier.monitoringNotificationId),
+      );
+    });
+
+    test(
+        'sends forgotten-monitoring reminder once after 3 hours and cancels when stopped early',
+        () async {
+      final notifications = FakeLocalNotificationsClient();
+      final gps = FakeLocationService();
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: gps,
+        fileManager: FakeFileManager(config: _testConfig()),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: notifications,
+          alarmPlayer: FakeAlarmPlayer(),
+          vibrationPlayer: FakeVibrationPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      await controller.startMonitoring();
+
+      // Before 3 hours: must NOT fire the reminder.
+      gps.add(LocationFix(
+        latitude: 0.5,
+        longitude: 0.5,
+        accuracyMeters: 5,
+        timestamp: DateTime.utc(2026, 12, 30, 2, 59),
+        monitoringElapsed: const Duration(hours: 2, minutes: 59),
+      ));
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        notifications.shownIds,
+        isNot(contains(Notifier.forgottenReminderNotificationId)),
+      );
+      await controller.stopMonitoring();
+      expect(
+        notifications.cancelledIds,
+        isNot(contains(Notifier.forgottenReminderNotificationId)),
+      );
+
+      // Reaching 3 hours fires the reminder once and dismisses it on stop.
+      notifications.shownIds.clear();
+      notifications.cancelledIds.clear();
+      await controller.startMonitoring();
+      gps.add(LocationFix(
+        latitude: 0.5,
+        longitude: 0.5,
+        accuracyMeters: 5,
+        timestamp: DateTime.utc(2026, 12, 30, 3, 0),
+        monitoringElapsed: const Duration(hours: 3),
+      ));
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        notifications.shownIds
+            .where((id) => id == Notifier.forgottenReminderNotificationId)
+            .length,
+        1,
+      );
+
+      // Subsequent GPS fixes past 3 hours must not duplicate the reminder.
+      gps.add(LocationFix(
+        latitude: 0.5,
+        longitude: 0.5,
+        accuracyMeters: 5,
+        timestamp: DateTime.utc(2026, 12, 30, 3, 1),
+        monitoringElapsed: const Duration(hours: 3, minutes: 1),
+      ));
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        notifications.shownIds
+            .where((id) => id == Notifier.forgottenReminderNotificationId)
+            .length,
+        1,
+      );
+
+      await controller.stopMonitoring();
+      expect(
+        notifications.cancelledIds,
+        contains(Notifier.forgottenReminderNotificationId),
+      );
     });
 
     test('cleanupTempGeoJsonFile deletes temporary file', () async {

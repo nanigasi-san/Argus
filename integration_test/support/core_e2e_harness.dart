@@ -172,18 +172,26 @@ class MutablePermissionGateway implements PermissionGateway {
 class RecordingNotificationsClient extends HarnessLocalNotificationsClient {
   final activeIds = <int>{};
   int showCount = 0;
+  int outerShowCount = 0;
   int cancelCount = 0;
+  int outerCancelCount = 0;
 
   @override
   Future<void> show(
       int id, String? title, String? body, NotificationDetails details) async {
     showCount++;
+    if (id == Notifier.outerNotificationId) {
+      outerShowCount++;
+    }
     activeIds.add(id);
   }
 
   @override
   Future<void> cancel(int id) async {
     cancelCount++;
+    if (id == Notifier.outerNotificationId) {
+      outerCancelCount++;
+    }
     activeIds.remove(id);
   }
 }

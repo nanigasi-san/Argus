@@ -157,6 +157,9 @@ class AppController extends ChangeNotifier {
   static const Duration _compassThrottleDuration = Duration(milliseconds: 50);
   static const double _compassImmediateJumpDeg = 15.0;
   static const int _geoJsonIsolateThresholdBytes = 4096;
+  static const Duration forgottenMonitoringReminderDelay = Duration(hours: 3);
+  Stopwatch? _monitoringElapsedClock;
+  bool _forgottenReminderSent = false;
   String? _lastErrorMessage;
   String? _geoJsonFileName;
   String? _tempGeoJsonFilePath;
@@ -327,6 +330,8 @@ class AppController extends ChangeNotifier {
     );
     _subscription = subscription;
     _syncCompass();
+    _startForgottenMonitoringReminder();
+    await notifier.showMonitoringNotification();
     _lastErrorMessage = null;
     _logInfo('APP', 'Monitoring started.');
     // A standby fix must not advance the race's hysteresis clock.
@@ -413,8 +418,13 @@ class AppController extends ChangeNotifier {
   Future<void> stopMonitoring() async {
     _monitoringRunId += 1;
     _clearAlarmSnooze();
+    final hadForgottenReminder = _clearForgottenMonitoringReminder();
     _standbyRequested = false;
     await _cancelStandby();
+    await notifier.dismissMonitoringNotification();
+    if (hadForgottenReminder) {
+      await notifier.dismissForgottenMonitoringReminder();
+    }
     await notifier.dismissOuterAlert();
     await _subscription?.cancel();
     _subscription = null;
@@ -438,10 +448,15 @@ class AppController extends ChangeNotifier {
   Future<void> handleAppTermination() async {
     _monitoringRunId += 1;
     _clearAlarmSnooze();
+    final hadForgottenReminder = _clearForgottenMonitoringReminder();
     _standbyRequested = false;
     await _cancelStandby();
     if (isAlarmPreviewPlaying) {
       await stopAlarmPreview();
+    }
+    await notifier.dismissMonitoringNotification();
+    if (hadForgottenReminder) {
+      await notifier.dismissForgottenMonitoringReminder();
     }
     await notifier.dismissOuterAlert();
     await _subscription?.cancel();
@@ -455,6 +470,12 @@ class AppController extends ChangeNotifier {
   Future<void> handleAppResumed() async {
     _foreground = true;
     _syncCompass();
+    if (isMonitoring &&
+        !_forgottenReminderSent &&
+        (_monitoringElapsedClock?.elapsed ?? Duration.zero) >=
+            forgottenMonitoringReminderDelay) {
+      unawaited(_triggerForgottenMonitoringReminder(_monitoringRunId));
+    }
     await refreshMonitoringPermissionState();
     if (_snapshot.status != LocationStateStatus.outer || _isAlarmSnoozed) {
       return;
@@ -932,6 +953,13 @@ class AppController extends ChangeNotifier {
     }
 
     final previous = _snapshot.status;
+    if (!_forgottenReminderSent &&
+        ((_monitoringElapsedClock?.elapsed ?? Duration.zero) >=
+                forgottenMonitoringReminderDelay ||
+            (fix.monitoringElapsed != null &&
+                fix.monitoringElapsed! >= forgottenMonitoringReminderDelay))) {
+      unawaited(_triggerForgottenMonitoringReminder(runId));
+    }
     if (_developerMode) {
       await logger.logLocationFix(fix);
       if (!_isCurrentMonitoringRun(runId)) {
@@ -1094,11 +1122,36 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  void _startForgottenMonitoringReminder() {
+    _clearForgottenMonitoringReminder();
+    _monitoringElapsedClock = Stopwatch()..start();
+  }
+
+  bool _clearForgottenMonitoringReminder() {
+    final hadSent = _forgottenReminderSent;
+    _monitoringElapsedClock?.stop();
+    _monitoringElapsedClock = null;
+    _forgottenReminderSent = false;
+    return hadSent;
+  }
+
+  Future<void> _triggerForgottenMonitoringReminder(int runId) async {
+    if (_isDisposed ||
+        _forgottenReminderSent ||
+        !_isCurrentMonitoringRun(runId)) {
+      return;
+    }
+    _forgottenReminderSent = true;
+    await notifier.showForgottenMonitoringReminder();
+    _logInfo('APP', 'Forgotten monitoring reminder sent after 3 hours.');
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
     unawaited(_cancelStandby());
     _clearAlarmSnooze();
+    _clearForgottenMonitoringReminder();
     _clearCompassThrottle();
     _subscription?.cancel();
     _compassSubscription?.cancel();

@@ -1,5 +1,6 @@
 import 'package:argus/geo/geo_model.dart';
 import 'package:argus/main.dart';
+import 'package:argus/platform/notifier.dart';
 import 'package:argus/state_machine/state.dart';
 import 'package:argus/ui/home_page.dart';
 import 'package:flutter/material.dart';
@@ -68,6 +69,11 @@ void main() {
     expect(harness.location.startCount, starts + 1);
     expect(harness.location.running, isTrue);
     expect(harness.location.activeSubscriptions, 1);
+    expect(
+      harness.notifications.activeIds
+          .contains(Notifier.monitoringNotificationId),
+      isTrue,
+    );
   }
 
   Future<void> emit(WidgetTester tester, LatLng point, int seconds,
@@ -99,7 +105,10 @@ void main() {
   void expectAlert(bool playing) {
     expect(harness.alarm.playing, playing);
     expect(harness.vibration.playing, playing);
-    expect(harness.notifications.activeIds, playing ? isNotEmpty : isEmpty);
+    expect(
+      harness.notifications.activeIds.contains(Notifier.outerNotificationId),
+      playing,
+    );
   }
 
   Future<void> exitArea(WidgetTester tester) async {
@@ -110,7 +119,7 @@ void main() {
     expectAlert(false);
     await emit(tester, outside, 11, LocationStateStatus.outer);
     expectAlert(true);
-    expect(harness.notifications.showCount, 1);
+    expect(harness.notifications.outerShowCount, 1);
     expect(harness.alarm.startCount, 1);
   }
 
@@ -129,6 +138,11 @@ void main() {
     expect(harness.controller.snapshot.status, LocationStateStatus.waitStart);
     expect(find.text('WAIT START'), findsOneWidget);
     expectAlert(false);
+    expect(
+      harness.notifications.activeIds
+          .contains(Notifier.monitoringNotificationId),
+      isFalse,
+    );
     final fixes = harness.logger.fixes.length;
     harness.location.emit(harness.fix(outside, 100));
     await tester.pumpAndSettle();
@@ -142,11 +156,11 @@ void main() {
     await exitArea(tester);
     await binding.takeScreenshot('core-confirmed-outer');
     final alarmStops = harness.alarm.stopCount;
-    final cancellations = harness.notifications.cancelCount;
+    final cancellations = harness.notifications.outerCancelCount;
     await emit(tester, inside, 12, LocationStateStatus.inner);
     expectAlert(false);
     expect(harness.alarm.stopCount, alarmStops + 1);
-    expect(harness.notifications.cancelCount, cancellations + 1);
+    expect(harness.notifications.outerCancelCount, cancellations + 1);
   });
 
   scenario('gps-bad-recover', (tester) async {
@@ -155,7 +169,7 @@ void main() {
     await emit(tester, inside, 0, LocationStateStatus.inner);
     await emit(tester, outside, 1, LocationStateStatus.gpsBad, accuracy: 100);
     expectAlert(false);
-    expect(harness.notifications.showCount, 0);
+    expect(harness.notifications.outerShowCount, 0);
     await emit(tester, inside, 2, LocationStateStatus.inner);
     expectAlert(false);
     expect(harness.alarm.startCount, 0);
@@ -166,12 +180,12 @@ void main() {
     await start(tester);
     await exitArea(tester);
     final stops = harness.alarm.stopCount;
-    final cancellations = harness.notifications.cancelCount;
+    final cancellations = harness.notifications.outerCancelCount;
     await emit(tester, outside, 12, LocationStateStatus.outer, accuracy: 100);
     expectAlert(true);
     expect(harness.alarm.stopCount, stops);
-    expect(harness.notifications.cancelCount, cancellations);
-    expect(harness.notifications.showCount, 1);
+    expect(harness.notifications.outerCancelCount, cancellations);
+    expect(harness.notifications.outerShowCount, 1);
     await emit(tester, inside, 13, LocationStateStatus.inner, accuracy: 100);
     expectAlert(false);
   });
@@ -204,7 +218,7 @@ void main() {
     await emit(tester, inside, 51, LocationStateStatus.inner);
     expectAlert(false);
     expect(harness.location.startCount, 2);
-    expect(harness.notifications.showCount, 1);
+    expect(harness.notifications.outerShowCount, 1);
     expect(harness.logger.fixes, isEmpty);
   });
 
@@ -280,7 +294,7 @@ void main() {
     expect(find.text('OUTER'), findsOneWidget);
     await emit(tester, outside, 12, LocationStateStatus.outer);
     expect(harness.alarm.playing, isFalse);
-    expect(harness.notifications.showCount, 1);
+    expect(harness.notifications.outerShowCount, 1);
     await emit(tester, inside, 13, LocationStateStatus.inner);
     expect(harness.controller.isAlarmSnoozed, isFalse);
     expectAlert(false);
