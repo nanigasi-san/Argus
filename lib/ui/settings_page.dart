@@ -27,6 +27,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _leaveConfirmSecondsController;
   double _alarmVolume = 0.5;
   bool _isSaving = false;
+  bool _fieldsInitialized = false;
   AppConfig? _defaultConfig;
   AppController? _controller;
 
@@ -38,7 +39,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _gpsAccuracyThresholdController = TextEditingController();
     _leaveConfirmSamplesController = TextEditingController();
     _leaveConfirmSecondsController = TextEditingController();
-    _initializeControllers().then((_) {
+    _loadDefaultConfig().then((_) {
       if (mounted) {
         setState(() {});
       }
@@ -48,7 +49,25 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _controller ??= Provider.of<AppController>(context, listen: false);
+    final controller =
+        _controller ??= Provider.of<AppController>(context, listen: false);
+    if (!_fieldsInitialized && controller.config != null) {
+      _populateFields(controller.config!);
+      _fieldsInitialized = true;
+    }
+  }
+
+  void _populateFields(AppConfig config) {
+    _innerBufferController.text = config.innerBufferM.toStringAsFixed(1);
+    _pollingIntervalController.text =
+        (config.sampleIntervalS['fast'] ?? 3).toString();
+    _gpsAccuracyThresholdController.text =
+        config.gpsAccuracyBadMeters.toStringAsFixed(1);
+    _leaveConfirmSamplesController.text =
+        config.leaveConfirmSamples.toString();
+    _leaveConfirmSecondsController.text =
+        config.leaveConfirmSeconds.toString();
+    _alarmVolume = config.alarmVolume;
   }
 
   Future<void> _openPrivacyPolicy() async {
@@ -87,7 +106,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Future<void> _initializeControllers() async {
+  Future<void> _loadDefaultConfig() async {
     // デフォルト値を読み込む
     try {
       _defaultConfig = await AppConfig.loadDefault();
@@ -108,47 +127,13 @@ class _SettingsPageState extends State<SettingsPage> {
       // coverage:ignore-end
     }
 
-    if (!mounted) return;
-    final controller = Provider.of<AppController>(context, listen: false);
-    final config = controller.config;
-    if (config != null) {
-      _innerBufferController.text = config.innerBufferM.toStringAsFixed(1);
-      _pollingIntervalController.text =
-          (config.sampleIntervalS['fast'] ?? 3).toString();
-      _gpsAccuracyThresholdController.text =
-          config.gpsAccuracyBadMeters.toStringAsFixed(1);
-      _leaveConfirmSamplesController.text =
-          config.leaveConfirmSamples.toString();
-      _leaveConfirmSecondsController.text =
-          config.leaveConfirmSeconds.toString();
-      _alarmVolume = config.alarmVolume;
-    } else if (_defaultConfig != null) {
-      // デフォルト値で初期化（configがnullの場合）
-      _innerBufferController.text =
-          _defaultConfig!.innerBufferM.toStringAsFixed(1);
-      _pollingIntervalController.text =
-          (_defaultConfig!.sampleIntervalS['fast'] ?? 3).toString();
-      _gpsAccuracyThresholdController.text =
-          _defaultConfig!.gpsAccuracyBadMeters.toStringAsFixed(1);
-      _leaveConfirmSamplesController.text =
-          _defaultConfig!.leaveConfirmSamples.toString();
-      _leaveConfirmSecondsController.text =
-          _defaultConfig!.leaveConfirmSeconds.toString();
-      _alarmVolume = _defaultConfig!.alarmVolume;
-    } else {
-      // coverage:ignore-start
-      // フォールバック
-      _innerBufferController.text =
-          AppConfig.defaultInnerBufferM.toStringAsFixed(1);
-      _pollingIntervalController.text =
-          AppConfig.defaultFastSampleIntervalS.toString();
-      _gpsAccuracyThresholdController.text =
-          AppConfig.defaultGpsAccuracyBadMeters.toStringAsFixed(1);
-      _leaveConfirmSamplesController.text =
-          AppConfig.defaultLeaveConfirmSamples.toString();
-      _leaveConfirmSecondsController.text =
-          AppConfig.defaultLeaveConfirmSeconds.toString();
-      // coverage:ignore-end
+    if (!mounted || _fieldsInitialized) return;
+    final controller =
+        _controller ?? Provider.of<AppController>(context, listen: false);
+    final source = controller.config ?? _defaultConfig;
+    if (source != null) {
+      _populateFields(source);
+      _fieldsInitialized = true;
     }
   }
 
@@ -337,8 +322,10 @@ class _SettingsPageState extends State<SettingsPage> {
                         controller: _innerBufferController,
                         decoration: InputDecoration(
                           labelText: '境界バッファ距離',
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
                           helperText:
                               '境界からこの距離以内を近接として扱います。範囲: ${AppConfig.minInnerBufferM.toStringAsFixed(0)}-${AppConfig.maxInnerBufferM.toStringAsFixed(0)} m\nデフォルト: ${_defaultConfig?.innerBufferM.toStringAsFixed(1) ?? AppConfig.defaultInnerBufferM.toStringAsFixed(1)} m（空欄でデフォルト値）',
+                          helperMaxLines: 3,
                           border: const OutlineInputBorder(),
                         ),
                         keyboardType: const TextInputType.numberWithOptions(
@@ -373,8 +360,10 @@ class _SettingsPageState extends State<SettingsPage> {
                         controller: _pollingIntervalController,
                         decoration: InputDecoration(
                           labelText: 'GPS取得間隔',
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
                           helperText:
                               '位置情報を継続取得する目安の間隔です。iOSでは更新頻度を厳密に保証できません。範囲: ${AppConfig.minSampleIntervalS}-${AppConfig.maxSampleIntervalS} 秒\nデフォルト: ${_defaultConfig?.sampleIntervalS['fast'] ?? AppConfig.defaultFastSampleIntervalS} 秒（空欄でデフォルト値）',
+                          helperMaxLines: 3,
                           border: const OutlineInputBorder(),
                         ),
                         keyboardType: TextInputType.number,
@@ -401,8 +390,10 @@ class _SettingsPageState extends State<SettingsPage> {
                         controller: _gpsAccuracyThresholdController,
                         decoration: InputDecoration(
                           labelText: 'GPS精度しきい値',
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
                           helperText:
                               '推定精度がこの値を超えるとGPS不良として扱います。範囲: ${AppConfig.minGpsAccuracyBadMeters.toStringAsFixed(0)}-${AppConfig.maxGpsAccuracyBadMeters.toStringAsFixed(0)} m\nデフォルト: ${_defaultConfig?.gpsAccuracyBadMeters.toStringAsFixed(1) ?? AppConfig.defaultGpsAccuracyBadMeters.toStringAsFixed(1)} m（空欄でデフォルト値）',
+                          helperMaxLines: 3,
                           border: const OutlineInputBorder(),
                         ),
                         keyboardType: const TextInputType.numberWithOptions(
@@ -433,8 +424,10 @@ class _SettingsPageState extends State<SettingsPage> {
                         controller: _leaveConfirmSamplesController,
                         decoration: InputDecoration(
                           labelText: '離脱確定サンプル数',
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
                           helperText:
                               'エリア外と確定するために必要な連続判定回数です。範囲: ${AppConfig.minLeaveConfirmSamples}-${AppConfig.maxLeaveConfirmSamples} 回\nデフォルト: ${_defaultConfig?.leaveConfirmSamples ?? AppConfig.defaultLeaveConfirmSamples} 回（空欄でデフォルト値）',
+                          helperMaxLines: 3,
                           border: const OutlineInputBorder(),
                         ),
                         keyboardType: TextInputType.number,
@@ -461,8 +454,10 @@ class _SettingsPageState extends State<SettingsPage> {
                         controller: _leaveConfirmSecondsController,
                         decoration: InputDecoration(
                           labelText: '離脱確定秒数',
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
                           helperText:
                               'エリア外と確定するために必要な経過時間です。範囲: ${AppConfig.minLeaveConfirmSeconds}-${AppConfig.maxLeaveConfirmSeconds} 秒\nデフォルト: ${_defaultConfig?.leaveConfirmSeconds ?? AppConfig.defaultLeaveConfirmSeconds} 秒（空欄でデフォルト値）',
+                          helperMaxLines: 3,
                           border: const OutlineInputBorder(),
                         ),
                         keyboardType: TextInputType.number,

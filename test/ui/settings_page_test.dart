@@ -106,15 +106,38 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
 
-  testWidgets('renders form fields when config available', (tester) async {
+  testWidgets('renders form fields populated on the first frame',
+      (tester) async {
     final controller = buildTestController(hasGeoJson: true);
     expect(controller.config, isNotNull);
 
-    await _pumpSettings(tester, controller);
+    await _pumpSettings(tester, controller, settle: false);
 
+    expect(
+      tester
+          .widget<TextFormField>(find.byKey(const Key('innerBufferField')))
+          .controller
+          ?.text,
+      '5.0',
+    );
+    expect(
+      tester
+          .widget<TextFormField>(find.byKey(const Key('pollingIntervalField')))
+          .controller
+          ?.text,
+      '1',
+    );
+    expect(
+      tester
+          .widget<TextFormField>(find.byKey(const Key('gpsAccuracyField')))
+          .controller
+          ?.text,
+      '50.0',
+    );
     expect(find.text('境界バッファ距離'), findsOneWidget);
     expect(find.text('プライバシーポリシー'), findsOneWidget);
     expect(find.textContaining('デフォルト:'), findsWidgets);
+    await tester.pumpAndSettle();
     await _scrollUntilVisible(
       tester,
       find.byKey(const Key('appVersionLabel')),
