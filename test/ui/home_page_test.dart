@@ -1038,6 +1038,7 @@ void main() {
       (tester) async {
     final controller = buildTestController(
       hasGeoJson: true,
+      developerMode: true,
       permissionCoordinator: _GrantedPermissionCoordinator(),
       alarmVolumeClient: RecordingAlarmVolumeClient(throwOnCheck: true),
       isAndroid: true,

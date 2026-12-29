@@ -74,10 +74,13 @@ void main() {
       LocationStateStatus expected,
       {double accuracy = 5}) async {
     final fix = harness.fix(point, seconds, accuracy: accuracy);
-    final previousFixCount = harness.logger.fixes.length;
     harness.location.emit(fix);
     await tester.pumpAndSettle();
-    expect(harness.logger.fixes.length, previousFixCount + 1);
+    if (harness.controller.developerMode) {
+      expect(harness.logger.fixes, isNotEmpty);
+    } else {
+      expect(harness.logger.fixes, isEmpty);
+    }
     expect(harness.controller.snapshot.timestamp, fix.timestamp);
     expect(harness.controller.snapshot.status, expected);
     expect(harness.controller.notifier.badgeState.value, expected);
@@ -187,7 +190,7 @@ void main() {
     expectAlert(false);
     await emit(tester, inside, 51, LocationStateStatus.inner);
     expect(harness.location.startCount, 2);
-    expect(harness.location.deliveredFixCount, harness.logger.fixes.length);
+    expect(harness.logger.fixes, isEmpty);
   });
 
   scenario('stop-restart-clears-alarm', (tester) async {
@@ -202,7 +205,7 @@ void main() {
     expectAlert(false);
     expect(harness.location.startCount, 2);
     expect(harness.notifications.showCount, 1);
-    expect(harness.location.deliveredFixCount, harness.logger.fixes.length);
+    expect(harness.logger.fixes, isEmpty);
   });
 
   scenario('permission-setup-refresh-start', (tester) async {

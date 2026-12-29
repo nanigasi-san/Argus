@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -35,20 +36,22 @@ class HomePage extends StatelessWidget {
         final showNav = controller.developerMode ||
             (snapshot.status == LocationStateStatus.outer &&
                 controller.navigationEnabled);
-        // エラーはSnackbarで出して自動フェード
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          final msg = controller.lastErrorMessage;
-          if (msg != null && context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(msg),
-                behavior: SnackBarBehavior.floating,
-                duration: const Duration(seconds: 4),
-              ),
-            );
-            controller.clearError();
-          }
-        });
+        // エラーはSnackbarで出して自動フェード（エラーがあるときのみコールバック登録）
+        if (controller.lastErrorMessage != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final msg = controller.lastErrorMessage;
+            if (msg != null && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(msg),
+                  behavior: SnackBarBehavior.floating,
+                  duration: const Duration(seconds: 4),
+                ),
+              );
+              controller.clearError();
+            }
+          });
+        }
 
         final permissionCard = controller.shouldShowPermissionSetupCard
             ? MonitoringPermissionCard(
@@ -213,103 +216,107 @@ class _HomeScrollableContentState extends State<_HomeScrollableContent>
         return SingleChildScrollView(
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: IntrinsicHeight(
-              child: Column(
-                children: [
-                  const SizedBox(height: 8),
-                  if (permissionCard != null) ...[
-                    permissionCard,
-                    const SizedBox(height: 16),
-                  ],
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _GpsAccuracyInfo(
-                            accuracyM: snapshot.horizontalAccuracyM),
-                        const SizedBox(height: 6),
-                        _FileNameInfo(
-                          fileName: controller.geoJsonFileName,
-                          loaded: controller.geoJsonLoaded,
-                        ),
-                        if (controller.geoJsonValidation != null) ...[
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(height: 8),
+                    if (permissionCard != null) ...[
+                      permissionCard,
+                      const SizedBox(height: 16),
+                    ],
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _GpsAccuracyInfo(
+                              accuracyM: snapshot.horizontalAccuracyM),
                           const SizedBox(height: 6),
-                          _ValidationSummary(
-                              validation: controller.geoJsonValidation!),
-                        ],
-                        const SizedBox(height: 20),
-                        _LargeStatusDisplay(
-                          elapsed: isMonitoring ? _elapsed : null,
-                          status: snapshot.status,
-                          showCompass: showNavigationDetails,
-                          targetBearingDeg: snapshot.bearingToBoundaryDeg,
-                          deviceHeadingDeg: controller.compassHeadingDeg,
-                          compassAvailable: controller.compassAvailable,
-                          distanceToBoundaryM: snapshot.distanceToBoundaryM,
-                          onTap: snapshot.status ==
-                                  LocationStateStatus.waitStart
-                              ? () {
-                                  if (controller.canStartMonitoring) {
-                                    unawaited(_startMonitoringAfterAlarmCheck(
-                                      context,
-                                      controller,
-                                    ));
-                                  } else {
-                                    showBackgroundLocationDisclosure(context);
-                                  }
-                                }
-                              : null,
-                        ),
-                        const SizedBox(height: 12),
-                        if (isMonitoring)
-                          _HoldToFinishRaceButton(
-                            onDown: _startHold,
-                            onRelease: _release,
-                          )
-                        else
-                          _BottomActions(
-                            status: snapshot.status,
-                            onLoadFile: () {
-                              _showLoadFileSheet(context, controller);
-                            },
-                            onOpenQr: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const QrScannerPage(),
-                                ),
-                              );
-                            },
+                          _FileNameInfo(
+                            fileName: controller.geoJsonFileName,
+                            loaded: controller.geoJsonLoaded,
                           ),
-                        if (showNavigationDetails) ...[
-                          if (snapshot.status == LocationStateStatus.outer) ...[
-                            const SizedBox(height: 16),
-                            _AlarmSnoozeAction(
-                              isSnoozed: controller.isAlarmSnoozed,
-                              onPressed: controller.canSnoozeAlarm
-                                  ? controller.snoozeAlarmForOneMinute
-                                  : null,
+                          if (controller.geoJsonValidation != null) ...[
+                            const SizedBox(height: 6),
+                            _ValidationSummary(
+                                validation: controller.geoJsonValidation!),
+                          ],
+                          const SizedBox(height: 20),
+                          _LargeStatusDisplay(
+                            elapsed: isMonitoring ? _elapsed : null,
+                            status: snapshot.status,
+                            showCompass: showNavigationDetails,
+                            targetBearingDeg: snapshot.bearingToBoundaryDeg,
+                            compassListenable: controller.compassListenable,
+                            distanceToBoundaryM: snapshot.distanceToBoundaryM,
+                            onTap: snapshot.status ==
+                                    LocationStateStatus.waitStart
+                                ? () {
+                                    if (controller.canStartMonitoring) {
+                                      unawaited(
+                                          _startMonitoringAfterAlarmCheck(
+                                        context,
+                                        controller,
+                                      ));
+                                    } else {
+                                      showBackgroundLocationDisclosure(context);
+                                    }
+                                  }
+                                : null,
+                          ),
+                          const SizedBox(height: 12),
+                          if (isMonitoring)
+                            _HoldToFinishRaceButton(
+                              onDown: _startHold,
+                              onRelease: _release,
+                            )
+                          else
+                            _BottomActions(
+                              status: snapshot.status,
+                              onLoadFile: () {
+                                _showLoadFileSheet(context, controller);
+                              },
+                              onOpenQr: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const QrScannerPage(),
+                                  ),
+                                );
+                              },
                             ),
+                          if (showNavigationDetails) ...[
+                            if (snapshot.status ==
+                                LocationStateStatus.outer) ...[
+                              const SizedBox(height: 16),
+                              _AlarmSnoozeAction(
+                                isSnoozed: controller.isAlarmSnoozed,
+                                onPressed: controller.canSnoozeAlarm
+                                    ? controller.snoozeAlarmForOneMinute
+                                    : null,
+                              ),
+                            ],
                           ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                  if (isDeveloperMode) ...[
-                    const Divider(),
-                    const SizedBox(height: 8),
-                    _DeveloperDetails(
-                      controller: controller,
-                      snapshot: snapshot,
-                    ),
+                    if (isDeveloperMode) ...[
+                      const Divider(),
+                      const SizedBox(height: 8),
+                      _DeveloperDetails(
+                        controller: controller,
+                        snapshot: snapshot,
+                      ),
+                    ],
                   ],
-                  const Spacer(),
-                  const Padding(
-                    padding: EdgeInsets.only(top: 96),
-                    child: _CreditFooter(),
-                  ),
-                ],
-              ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 96),
+                  child: _CreditFooter(),
+                ),
+              ],
             ),
           ),
         );
@@ -883,8 +890,7 @@ class _LargeStatusDisplay extends StatelessWidget {
     this.onTap,
     this.showCompass = false,
     this.targetBearingDeg,
-    this.deviceHeadingDeg,
-    this.compassAvailable = false,
+    required this.compassListenable,
     this.distanceToBoundaryM,
   });
 
@@ -892,8 +898,7 @@ class _LargeStatusDisplay extends StatelessWidget {
   final VoidCallback? onTap;
   final bool showCompass;
   final double? targetBearingDeg;
-  final double? deviceHeadingDeg;
-  final bool compassAvailable;
+  final ValueListenable<CompassState> compassListenable;
   final double? distanceToBoundaryM;
 
   Color _color(LocationStateStatus status) {
@@ -995,10 +1000,13 @@ class _LargeStatusDisplay extends StatelessWidget {
         children: [
           if (showCompass)
             Positioned.fill(
-              child: CompassStatusOverlay(
-                targetBearingDeg: targetBearingDeg,
-                deviceHeadingDeg: deviceHeadingDeg,
-                compassAvailable: compassAvailable,
+              child: ValueListenableBuilder<CompassState>(
+                valueListenable: compassListenable,
+                builder: (context, compass, _) => CompassStatusOverlay(
+                  targetBearingDeg: targetBearingDeg,
+                  deviceHeadingDeg: compass.headingDeg,
+                  compassAvailable: compass.available,
+                ),
               ),
             ),
           if (elapsed != null)
@@ -1117,14 +1125,6 @@ class _LargeStatusDisplay extends StatelessWidget {
     }
 
     if (!showCompass) return circleWidget;
-    final heading = deviceHeadingDeg;
-    final target = targetBearingDeg;
-    final ready = compassAvailable && heading != null && target != null;
-    final relative = ready
-        ? relativeBearingDegrees(
-            targetBearingDeg: target, deviceHeadingDeg: heading)
-        : 0.0;
-    final deviation = relative > 180 ? relative - 360 : relative;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1132,29 +1132,43 @@ class _LargeStatusDisplay extends StatelessWidget {
           padding: EdgeInsets.all(circleSize * 0.17),
           child: circleWidget,
         ),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-          decoration: BoxDecoration(
-            color: ready && deviation.abs() <= 30
-                ? Colors.green.shade800
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Text(
-            !ready
-                ? '方角を確認中'
-                : deviation.abs() <= 30
-                    ? '前へ'
-                    : '${deviation.abs().toStringAsFixed(0)}度${deviation > 0 ? '右' : '左'}を向いてください',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
+        ValueListenableBuilder<CompassState>(
+          valueListenable: compassListenable,
+          builder: (context, compass, _) {
+            final heading = compass.headingDeg;
+            final target = targetBearingDeg;
+            final ready =
+                compass.available && heading != null && target != null;
+            final relative = ready
+                ? relativeBearingDegrees(
+                    targetBearingDeg: target, deviceHeadingDeg: heading)
+                : 0.0;
+            final deviation = relative > 180 ? relative - 360 : relative;
+            return Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+              decoration: BoxDecoration(
                 color: ready && deviation.abs() <= 30
-                    ? Colors.white
-                    : Colors.black),
-          ),
+                    ? Colors.green.shade800
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                !ready
+                    ? '方角を確認中'
+                    : deviation.abs() <= 30
+                        ? '前へ'
+                        : '${deviation.abs().toStringAsFixed(0)}度${deviation > 0 ? '右' : '左'}を向いてください',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                    color: ready && deviation.abs() <= 30
+                        ? Colors.white
+                        : Colors.black),
+              ),
+            );
+          },
         ),
       ],
     );

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
@@ -144,7 +145,7 @@ void main() {
           vibrationPlayer: FakeVibrationPlayer(),
         ),
       );
-      controller.debugSeed(config: _testConfig());
+      controller.debugSeed(config: _testConfig(), developerMode: true);
 
       final started = await controller.startAlarmPreview(0.4);
 
@@ -193,6 +194,7 @@ void main() {
       final failingController = _buildController(
         permissionCoordinator: failingCoordinator,
       );
+      failingController.debugSeed(developerMode: true);
 
       expect(await failingController.openPermissionSettings(), isFalse);
       expect(failingCoordinator.openSettingsCount, 1);
@@ -224,6 +226,7 @@ void main() {
       controller.debugSeed(
         config: _testConfig(),
         geoJson: _squareModel(),
+        developerMode: true,
         permissionState: const MonitoringPermissionState(
           notificationStatus: PermissionStatus.granted,
           locationWhenInUseStatus: PermissionStatus.granted,
@@ -271,6 +274,7 @@ void main() {
       controller.debugSeed(
         config: _testConfig(),
         geoJson: _squareModel(),
+        developerMode: true,
         permissionState: _grantedMonitoringPermissionState(),
       );
 
@@ -369,6 +373,7 @@ void main() {
         alarmVolumeClient: alarmVolumeClient,
         isAndroid: true,
       );
+      controller.debugSeed(developerMode: true);
 
       final canStart = await controller.canStartWithCurrentAlarmVolume();
 
@@ -395,6 +400,7 @@ void main() {
         alarmVolumeClient: alarmVolumeClient,
         isAndroid: true,
       );
+      controller.debugSeed(developerMode: true);
 
       final canStart = await controller.canStartWithCurrentAlarmVolume();
 
@@ -420,6 +426,7 @@ void main() {
         alarmVolumeClient: alarmVolumeClient,
         isAndroid: true,
       );
+      controller.debugSeed(developerMode: true);
 
       final canStart = await controller.canStartWithCurrentAlarmVolume();
 
@@ -472,6 +479,7 @@ void main() {
         alarmVolumeClient: _ThrowingOpenAlarmVolumeClient(),
         isAndroid: true,
       );
+      controller.debugSeed(developerMode: true);
 
       final opened = await controller.openAlarmSoundSettings();
 
@@ -540,6 +548,7 @@ void main() {
         () async {
       final controller = _buildController(
           permissionCoordinator: _GrantedPermissionCoordinator());
+      controller.debugSeed(developerMode: true);
       addTearDown(controller.dispose);
       final gps = controller.locationService as FakeLocationService;
       final logger = controller.logger as FakeEventLogger;
@@ -624,6 +633,7 @@ void main() {
     test('standby stream error clears cached fix and logs warning', () async {
       final controller = _buildController(
           permissionCoordinator: _GrantedPermissionCoordinator());
+      controller.debugSeed(developerMode: true);
       addTearDown(controller.dispose);
       await controller.initialize();
       await controller.reloadGeoJsonFromPicker();
@@ -711,6 +721,7 @@ void main() {
         openLocationSettingsError: StateError('settings failed'),
       );
       final controller = _buildController(permissionCoordinator: coordinator);
+      controller.debugSeed(developerMode: true);
       addTearDown(controller.dispose);
 
       final opened = await controller.openLocationSettings();
@@ -818,6 +829,7 @@ void main() {
       );
       controller.debugSeed(
         config: config,
+        developerMode: true,
         snapshot: StateSnapshot(
           status: LocationStateStatus.outer,
           timestamp: DateTime.utc(2024, 1, 1),
@@ -852,6 +864,7 @@ void main() {
       );
       controller.debugSeed(
         config: config,
+        developerMode: true,
         snapshot: StateSnapshot(
           status: LocationStateStatus.outer,
           timestamp: DateTime.utc(2024, 1, 1),
@@ -1111,6 +1124,7 @@ void main() {
       controller.debugSeed(
         config: config,
         geoJson: _squareModel(),
+        developerMode: true,
         permissionState: _grantedMonitoringPermissionState(),
       );
       await controller.startMonitoring();
@@ -1713,14 +1727,181 @@ void main() {
           contains(r'C:\Users\kaito\Pictures\qr.png'));
     });
 
-    test('log list is capped at 200 entries', () {
-      final controller = _buildController();
+    test('log list is capped at 200 entries in developer mode', () async {
+      final controller = _buildController(
+        permissionCoordinator: _TrackingPermissionCoordinator(
+          openSettingsError: StateError('fail'),
+        ),
+      );
+      controller.setDeveloperMode(true);
 
       for (var i = 0; i < 205; i++) {
-        controller.setDeveloperMode(i.isEven);
+        await controller.openPermissionSettings();
       }
 
       expect(controller.logs.length, 200);
+    });
+
+    test('default mode skips logging and disabling developer mode clears logs',
+        () async {
+      final controller = _buildController(
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+      final gps = controller.locationService as FakeLocationService;
+      final logger = controller.logger as FakeEventLogger;
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      await controller.startMonitoring();
+      gps.add(
+        LocationFix(
+          latitude: 0.5,
+          longitude: 0.5,
+          accuracyMeters: 5,
+          timestamp: DateTime.utc(2026, 1, 1),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(controller.developerMode, isFalse);
+      expect(controller.logs, isEmpty);
+      expect(logger.fixes, isEmpty);
+      expect(logger.stateChanges, isEmpty);
+
+      controller.setDeveloperMode(true);
+      gps.add(
+        LocationFix(
+          latitude: 0.5,
+          longitude: 0.5,
+          accuracyMeters: 5,
+          timestamp: DateTime.utc(2026, 1, 1, 0, 0, 2),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.logs, isNotEmpty);
+      expect(logger.fixes.length, 1);
+      expect(logger.stateChanges.length, 1);
+
+      controller.setDeveloperMode(false);
+      expect(controller.logs, isEmpty);
+      expect(logger.recordCount, 0);
+      await controller.stopMonitoring();
+    });
+
+    test('compass ignores sub-degree jitter and avoids full notifyListeners',
+        () async {
+      final compass = support.FakeCompassService();
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: FakeLocationService(),
+        fileManager: FakeFileManager(config: _testConfig()),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+        compassService: compass,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await compass.dispose();
+      });
+
+      controller.setDeveloperMode(true);
+      var controllerNotifies = 0;
+      var compassNotifies = 0;
+      controller.addListener(() => controllerNotifies += 1);
+      controller.compassListenable.addListener(() => compassNotifies += 1);
+
+      compass.add(100.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 100.0);
+      expect(compassNotifies, 1);
+
+      // Sub-degree jitter is ignored.
+      compass.add(100.4);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 100.0);
+      expect(compassNotifies, 1);
+
+      // Large turn (>= 15 deg) updates immediately without firing full notifyListeners.
+      compass.add(130.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 130.0);
+      expect(compassNotifies, 2);
+      expect(controllerNotifies, 0);
+
+      // Small turn (1..14.9 deg) inside 50ms window flushes via trailing timer.
+      compass.add(135.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 130.0);
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+      expect(controller.compassHeadingDeg, 135.0);
+
+      // Non-finite heading is treated as unavailable instead of NaN.
+      compass.add(double.nan);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassAvailable, isFalse);
+      expect(controller.compassHeadingDeg, isNull);
+
+      // Backgrounding pauses compass and resuming restores it.
+      compass.add(45.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 45.0);
+      await controller.handleAppPaused();
+      expect(controller.compassAvailable, isFalse);
+      await controller.handleAppResumed();
+      compass.add(180.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 180.0);
+    });
+
+    test('large GeoJSON file validates via isolate cleanly', () async {
+      const vertices = 300;
+      final circle = List<List<double>>.generate(vertices + 1, (i) {
+        final k = i % vertices;
+        final rad = 2 * math.pi * k / vertices;
+        return [
+          double.parse((139.0 + 0.01 * math.cos(rad)).toStringAsFixed(6)),
+          double.parse((35.0 + 0.01 * math.sin(rad)).toStringAsFixed(6)),
+        ];
+      });
+      final largeGeoJson = jsonEncode({
+        'type': 'FeatureCollection',
+        'features': [
+          {
+            'type': 'Feature',
+            'properties': {'name': 'Large Course'},
+            'geometry': {
+              'type': 'Polygon',
+              'coordinates': [circle],
+            },
+          }
+        ],
+      });
+      expect(largeGeoJson.length, greaterThan(4096));
+
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: FakeLocationService(),
+        fileManager: _CustomGeoJsonFileManager(
+          config: _testConfig(),
+          geoJson: largeGeoJson,
+        ),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+
+      expect(controller.geoJsonLoaded, isTrue);
+      expect(controller.lastErrorMessage, isNull);
     });
 
     test('cleanupTempGeoJsonFile deletes temporary file', () async {
@@ -2091,6 +2272,24 @@ class _EmptyGeoJsonFileManager extends FakeFileManager {
   }
 }
 
+class _CustomGeoJsonFileManager extends FakeFileManager {
+  _CustomGeoJsonFileManager({
+    required super.config,
+    required this.geoJson,
+  });
+
+  final String geoJson;
+
+  @override
+  Future<XFile?> pickGeoJsonFile() async {
+    return XFile.fromData(
+      utf8.encode(geoJson),
+      name: 'large_course.geojson',
+      mimeType: 'application/geo+json',
+    );
+  }
+}
+
 class _ThrowingGeoJsonFileManager extends FakeFileManager {
   _ThrowingGeoJsonFileManager({
     required super.config,
@@ -2123,6 +2322,13 @@ class _FailingPathProviderPlatform extends PathProviderPlatform {
 class FakeEventLogger extends EventLogger {
   final fixes = <LocationFix>[];
   final List<StateSnapshot> stateChanges = <StateSnapshot>[];
+
+  @override
+  void clear() {
+    super.clear();
+    fixes.clear();
+    stateChanges.clear();
+  }
 
   @override
   Future<String> logStateChange(StateSnapshot snapshot) async {

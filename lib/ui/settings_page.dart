@@ -27,6 +27,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _leaveConfirmSecondsController;
   double _alarmVolume = 0.5;
   bool _isSaving = false;
+  bool _isExportingLogs = false;
   bool _fieldsInitialized = false;
   AppConfig? _defaultConfig;
   AppController? _controller;
@@ -557,7 +558,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         key: const Key('developerModeSwitch'),
                         title: const Text('開発者モード'),
                         subtitle: const Text(
-                          'エリア内でも距離や方角などの詳細情報を表示します。',
+                          'エリア内でも距離・方角などの詳細情報とログを記録・表示します。',
                         ),
                         value: controller.developerMode,
                         onChanged: controller.setDeveloperMode,
@@ -565,25 +566,58 @@ class _SettingsPageState extends State<SettingsPage> {
                       const SizedBox(height: 16),
                       ElevatedButton(
                         key: const Key('exportLogsButton'),
-                        onPressed: () async {
-                          final export = await controller.logger.exportJsonl();
-                          if (!context.mounted) return;
-                          showDialog<void>(
-                            context: context,
-                            builder: (_) => AlertDialog(
-                              title: const Text('ログ出力 (JSONL)'),
-                              content: SingleChildScrollView(
-                                child: Text(export),
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.of(context).pop(),
-                                  child: const Text('閉じる'),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
+                        onPressed: _isExportingLogs
+                            ? null
+                            : () async {
+                                setState(() {
+                                  _isExportingLogs = true;
+                                });
+                                try {
+                                  final export =
+                                      await controller.logger.exportJsonl();
+                                  if (!context.mounted) return;
+                                  final lines = export == '[]'
+                                      ? <String>[
+                                          controller.developerMode
+                                              ? 'ログはまだ記録されていません。'
+                                              : '開発者モードがオンのときのみログを記録します。',
+                                        ]
+                                      : export.split('\n');
+                                  await showDialog<void>(
+                                    context: context,
+                                    builder: (_) => AlertDialog(
+                                      title: const Text('ログ出力 (JSONL)'),
+                                      content: SizedBox(
+                                        width: double.maxFinite,
+                                        height: 360,
+                                        child: ListView.builder(
+                                          itemCount: lines.length,
+                                          itemBuilder: (context, index) => Text(
+                                            lines[index],
+                                            style: const TextStyle(
+                                              fontFamily: 'monospace',
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.of(context).pop(),
+                                          child: const Text('閉じる'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                } finally {
+                                  if (mounted) {
+                                    setState(() {
+                                      _isExportingLogs = false;
+                                    });
+                                  }
+                                }
+                              },
                         child: const Text('ログを出力'),
                       ),
                       const SizedBox(height: 24),

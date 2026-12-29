@@ -1,20 +1,48 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show compute;
 
 import '../platform/location_service.dart';
 import '../state_machine/state.dart';
+
+String _encodeJsonRecords(List<Map<String, dynamic>> records) {
+  const encoder = JsonEncoder.withIndent('  ');
+  return encoder.convert(records);
+}
 
 /// アプリケーションイベントのログを記録するクラス。
 ///
 /// 状態変更や位置情報の更新をログとして記録し、JSONL形式でエクスポートできます。
 class EventLogger {
-  EventLogger();
+  EventLogger({this.maxRecords = defaultMaxRecords})
+      : assert(maxRecords >= 0, 'maxRecords must be non-negative');
 
+  static const int defaultMaxRecords = 2000;
+  static const int _exportIsolateThresholdRecords = 50;
+
+  final int maxRecords;
   final StreamController<Map<String, dynamic>> _events =
       StreamController<Map<String, dynamic>>.broadcast();
-  final List<Map<String, dynamic>> _records = <Map<String, dynamic>>[];
+  final Queue<Map<String, dynamic>> _records = Queue<Map<String, dynamic>>();
 
   Stream<Map<String, dynamic>> get events => _events.stream;
+
+  int get recordCount => _records.length;
+
+  void _appendRecord(Map<String, dynamic> record) {
+    _records.addLast(record);
+    while (_records.length > maxRecords) {
+      _records.removeFirst();
+    }
+    _events.add(record);
+  }
+
+  /// 記録済みのログをすべて消去します。
+  void clear() {
+    _records.clear();
+  }
 
   /// 状態変更をログに記録します。
   ///
@@ -38,8 +66,7 @@ class EventLogger {
       'nearestLon': snapshot.nearestBoundaryPoint?.longitude,
       'notes': snapshot.notes,
     };
-    _records.add(record);
-    _events.add(record);
+    _appendRecord(record);
     return message;
   }
 
@@ -57,14 +84,19 @@ class EventLogger {
       'status': 'GPS_FIX',
       'accuracyM': fix.accuracyMeters,
     };
-    _records.add(record);
-    _events.add(record);
+    _appendRecord(record);
     return message;
   }
 
-  /// 記録されたすべてのログをJSONL形式でエクスポートします。
+  /// 記録されたすべてのログをJSON形式でエクスポートします。
   Future<String> exportJsonl() async {
-    const encoder = JsonEncoder.withIndent('  ');
-    return encoder.convert(_records);
+    final snapshot = _records.toList(growable: false);
+    if (snapshot.isEmpty) {
+      return '[]';
+    }
+    if (snapshot.length < _exportIsolateThresholdRecords) {
+      return _encodeJsonRecords(snapshot);
+    }
+    return compute(_encodeJsonRecords, snapshot);
   }
 }
