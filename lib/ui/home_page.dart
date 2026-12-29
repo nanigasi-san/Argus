@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -9,7 +10,6 @@ import '../app_links.dart';
 import '../geo/geo_model.dart';
 import '../geo/geojson_validation_messages.dart';
 import '../geo/geojson_validator.dart';
-import '../garmin/garmin_course_validator.dart';
 import '../io/file_display_name.dart';
 import '../io/log_entry.dart';
 import '../state_machine/state.dart';
@@ -82,7 +82,7 @@ class HomePage extends StatelessWidget {
           body: SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
               child: _HomeScrollableContent(
                 controller: controller,
                 snapshot: snapshot,
@@ -222,33 +222,32 @@ class _HomeScrollableContentState extends State<_HomeScrollableContent>
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
                     if (permissionCard != null) ...[
                       permissionCard,
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
                     ],
                     Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _GpsAccuracyInfo(
                               accuracyM: snapshot.horizontalAccuracyM),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 4),
                           _FileNameInfo(
                             fileName: controller.geoJsonFileName,
                             loaded: controller.geoJsonLoaded,
                           ),
-                          if (controller.geoJsonValidation != null) ...[
-                            const SizedBox(height: 6),
+                          if (controller.geoJsonValidation != null)
                             _ValidationSummary(
                                 validation: controller.geoJsonValidation!),
-                          ],
-                          const SizedBox(height: 20),
+                          SizedBox(height: showNavigationDetails ? 10 : 14),
                           _LargeStatusDisplay(
                             elapsed: isMonitoring ? _elapsed : null,
                             status: snapshot.status,
                             showCompass: showNavigationDetails,
+                            availableHeight: constraints.maxHeight,
                             targetBearingDeg: snapshot.bearingToBoundaryDeg,
                             compassListenable: controller.compassListenable,
                             distanceToBoundaryM: snapshot.distanceToBoundaryM,
@@ -267,7 +266,7 @@ class _HomeScrollableContentState extends State<_HomeScrollableContent>
                                   }
                                 : null,
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 10),
                           if (isMonitoring)
                             _HoldToFinishRaceButton(
                               onDown: _startHold,
@@ -290,7 +289,7 @@ class _HomeScrollableContentState extends State<_HomeScrollableContent>
                           if (showNavigationDetails) ...[
                             if (snapshot.status ==
                                 LocationStateStatus.outer) ...[
-                              const SizedBox(height: 16),
+                              const SizedBox(height: 10),
                               _AlarmSnoozeAction(
                                 isSnoozed: controller.isAlarmSnoozed,
                                 onPressed: controller.canSnoozeAlarm
@@ -313,7 +312,7 @@ class _HomeScrollableContentState extends State<_HomeScrollableContent>
                   ],
                 ),
                 const Padding(
-                  padding: EdgeInsets.only(top: 96),
+                  padding: EdgeInsets.only(top: 12),
                   child: _CreditFooter(),
                 ),
               ],
@@ -586,22 +585,157 @@ class _ValidationSummary extends StatelessWidget {
 
   final GeoJsonValidationResult validation;
 
+  Future<void> _showDetailsModal(
+    BuildContext context, {
+    required List<GeoJsonValidationIssue> warnings,
+  }) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final colorScheme = theme.colorScheme;
+        final maxListHeight = MediaQuery.of(sheetContext).size.height * 0.5;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: colorScheme.tertiary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'コースデータの注意',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: maxListHeight),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final warning in warnings)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Icon(
+                                    Icons.warning_amber_rounded,
+                                    size: 16,
+                                    color: colorScheme.tertiary,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    GeoJsonValidationMessages.describe(warning),
+                                    style: theme.textTheme.bodyMedium,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonal(
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                    child: const Text('閉じる'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final garmin = const GarminCourseValidator().validate(validation);
-    final style = Theme.of(context).textTheme.bodySmall;
-    return Column(
-      children: [
-        if (!garmin.validForGarmin)
-          Text(
-            '✕ Garmin非対応: ${GeoJsonValidationMessages.describe(garmin.issues.first)}',
-            style: style,
-            textAlign: TextAlign.center,
+    final warnings = validation.warnings;
+    if (warnings.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final accentColor = colorScheme.tertiary;
+    final backgroundColor =
+        colorScheme.tertiaryContainer.withValues(alpha: 0.45);
+    final borderColor = accentColor.withValues(alpha: 0.45);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Material(
+        color: backgroundColor,
+        shape: StadiumBorder(side: BorderSide(color: borderColor)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const Key('validation-summary-trigger'),
+          onTap: () => _showDetailsModal(context, warnings: warnings),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  size: 15,
+                  color: accentColor,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'コースデータの注意（${warnings.length}件）',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colorScheme.onSurface,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '詳細',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: accentColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Icon(
+                  Icons.expand_more,
+                  size: 16,
+                  color: accentColor,
+                ),
+              ],
+            ),
           ),
-        for (final warning in validation.warnings)
-          Text('注意: ${GeoJsonValidationMessages.describe(warning)}',
-              style: style, textAlign: TextAlign.center),
-      ],
+        ),
+      ),
     );
   }
 }
@@ -758,6 +892,16 @@ class _HoldToFinishRaceButton extends StatelessWidget {
 class _CreditFooter extends StatelessWidget {
   const _CreditFooter();
 
+  Future<void> _openOfficialSite(BuildContext context) async {
+    final launched = await openOfficialSite();
+    if (!context.mounted || launched) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('公式サイトを開けませんでした。')),
+    );
+  }
+
   Future<void> _openContact(BuildContext context) async {
     final launched = await openContactEmail();
     if (!context.mounted || launched) {
@@ -795,6 +939,20 @@ class _CreditFooter extends StatelessWidget {
           style: footerStyle,
         ),
         const SizedBox(height: 4),
+        InkWell(
+          key: const Key('officialSiteLink'),
+          onTap: () => _openOfficialSite(context),
+          borderRadius: BorderRadius.circular(4),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Text(
+              '公式サイト: $officialSiteUrl',
+              textAlign: TextAlign.center,
+              style: linkStyle,
+            ),
+          ),
+        ),
+        const SizedBox(height: 2),
         InkWell(
           onTap: () => _openContact(context),
           borderRadius: BorderRadius.circular(4),
@@ -889,6 +1047,7 @@ class _LargeStatusDisplay extends StatelessWidget {
     required this.status,
     this.onTap,
     this.showCompass = false,
+    this.availableHeight,
     this.targetBearingDeg,
     required this.compassListenable,
     this.distanceToBoundaryM,
@@ -897,6 +1056,7 @@ class _LargeStatusDisplay extends StatelessWidget {
   final LocationStateStatus status;
   final VoidCallback? onTap;
   final bool showCompass;
+  final double? availableHeight;
   final double? targetBearingDeg;
   final ValueListenable<CompassState> compassListenable;
   final double? distanceToBoundaryM;
@@ -964,8 +1124,14 @@ class _LargeStatusDisplay extends StatelessWidget {
     final statusText = _statusText(status);
     final statusCode = _statusCode(status);
     final screenSize = MediaQuery.of(context).size;
-    final circleSize = (screenSize.shortestSide * (showCompass ? 0.67 : 0.75))
-        .clamp(showCompass ? 180.0 : 220.0, screenSize.shortestSide * 0.9)
+    final widthBased = screenSize.shortestSide * (showCompass ? 0.65 : 0.72);
+    final heightBased =
+        (availableHeight != null && availableHeight!.isFinite)
+            ? availableHeight! * (showCompass ? 0.34 : 0.42)
+            : widthBased;
+    final circleSize = math
+        .min(widthBased, heightBased)
+        .clamp(showCompass ? 170.0 : 180.0, screenSize.shortestSide * 0.9)
         .toDouble();
 
     Widget buildLabel(String text, TextStyle style, {Key? key}) {

@@ -7,6 +7,13 @@ import 'support/platform_mocks.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('official site uses the public LP URL', () {
+    expect(
+      officialSiteUrl,
+      'https://argus-lp.vercel.app/',
+    );
+  });
+
   test('privacy policy uses the public non-editable URL', () {
     expect(
       privacyPolicyUrl,
@@ -16,6 +23,21 @@ void main() {
 
   tearDown(() async {
     await clearUrlLauncherMock();
+  });
+
+  test('openOfficialSite launches external official site URL', () async {
+    final calls = await mockUrlLauncher(launchResult: true);
+
+    final launched = await openOfficialSite();
+
+    expect(launched, isTrue);
+    expect(calls, isNotEmpty);
+    expect(
+      calls.any((call) =>
+          call.method.toLowerCase().contains('launch') &&
+          call.arguments.toString().contains(officialSiteUrl)),
+      isTrue,
+    );
   });
 
   test('openPrivacyPolicy launches external privacy policy URL', () async {

@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -266,6 +269,10 @@ void main() {
     expect(find.text('QRコードを\n読み込む'), findsOneWidget);
     expect(find.text('Created by Kaito YAMADA'), findsOneWidget);
     expect(find.text('Special thanks for K.M, R.M'), findsOneWidget);
+    expect(
+      find.text('公式サイト: https://argus-lp.vercel.app/'),
+      findsOneWidget,
+    );
     expect(
       find.text('お問い合わせ: yamada.orien@gmail.com'),
       findsOneWidget,
@@ -1249,6 +1256,212 @@ void main() {
       expect(find.text(status.name), findsNothing);
     }
   });
+
+  testWidgets(
+      'official site link launches external URL and shows error on failure',
+      (tester) async {
+    final calls = await mockUrlLauncher(launchResult: true);
+    final controller = buildTestController(hasGeoJson: true);
+    await _pumpHome(tester, controller);
+
+    await tester.tap(find.byKey(const Key('officialSiteLink')));
+    await tester.pumpAndSettle();
+
+    expect(
+      calls.any((call) =>
+          call.method.toLowerCase().contains('launch') &&
+          call.arguments.toString().contains('https://argus-lp.vercel.app/')),
+      isTrue,
+    );
+    controller.dispose();
+
+    await mockUrlLauncher(launchResult: false);
+    final failController = buildTestController(hasGeoJson: true);
+    await _pumpHome(tester, failController);
+
+    await tester.tap(find.byKey(const Key('officialSiteLink')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('公式サイトを開けませんでした。'), findsOneWidget);
+    failController.dispose();
+  });
+
+  testWidgets(
+      'phone home hides Garmin compatibility errors and collapses warnings into modal',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // Wide polygon (>100km) that fails Garmin local coord bounds AND triggers W_LONG_EDGE warning
+    const wideGeoJson = '''
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[139.0, 35.0], [140.5, 35.0], [140.5, 36.5], [139.0, 36.5], [139.0, 35.0]]]
+      }
+    }
+  ]
+}
+''';
+    final config = createTestConfig();
+    final controller = AppController(
+      stateMachine: StateMachine(config: config),
+      locationService: FakeLocationService(),
+      fileManager: _CustomGeoJsonFileManager(
+        config: config,
+        geoJsonText: wideGeoJson,
+      ),
+      logger: FakeEventLogger(),
+      notifier: Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: FakeAlarmPlayer(),
+        vibrationPlayer: FakeVibrationPlayer(),
+      ),
+    );
+    controller.debugSeed(
+      config: config,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: true,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await controller.reloadGeoJsonFromPicker();
+
+    await _pumpHome(tester, controller);
+
+    // No Garmin compatibility check or message in standalone phone mode
+    expect(find.textContaining('Garmin非対応'), findsNothing);
+    expect(find.textContaining('Garmin'), findsNothing);
+    // Warnings are collapsed into a compact single-line trigger, not expanded inline
+    expect(find.byKey(const Key('validation-summary-trigger')), findsOneWidget);
+    expect(find.textContaining('辺の長さが'), findsNothing);
+
+    // Entire screen including footer fits without scrolling
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    expect(scrollable.position.maxScrollExtent, 0);
+    for (final label in [
+      'ファイルを\n読み込む',
+      'Created by Kaito YAMADA',
+      '公式サイト: https://argus-lp.vercel.app/',
+      'お問い合わせ: yamada.orien@gmail.com',
+    ]) {
+      final bounds = tester.getRect(find.text(label));
+      expect(bounds.top, greaterThan(0));
+      expect(bounds.bottom, lessThanOrEqualTo(844));
+    }
+
+    // Tapping collapsed pill opens modal with full warning details
+    await tester.tap(find.byKey(const Key('validation-summary-trigger')));
+    await tester.pumpAndSettle();
+    expect(find.text('コースデータの注意'), findsOneWidget);
+    expect(find.textContaining('辺の長さが'), findsWidgets);
+
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+    expect(find.text('コースデータの注意'), findsNothing);
+  });
+
+  testWidgets(
+      'all elements including footer fit without scrolling when permissions are granted (waitStart and outer)',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final waitController = buildTestController(
+      hasGeoJson: true,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.waitStart,
+        timestamp: DateTime.utc(2026, 12, 29),
+        geoJsonLoaded: true,
+      ),
+    );
+    addTearDown(waitController.dispose);
+    await _pumpHome(tester, waitController);
+
+    expect(
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position
+          .maxScrollExtent,
+      0,
+    );
+    for (final label in [
+      'スタート待機',
+      'ファイルを\n読み込む',
+      'Created by Kaito YAMADA',
+      '公式サイト: https://argus-lp.vercel.app/',
+      'お問い合わせ: yamada.orien@gmail.com',
+    ]) {
+      final rect = tester.getRect(find.text(label));
+      expect(rect.top, greaterThan(0));
+      expect(rect.bottom, lessThanOrEqualTo(844));
+    }
+
+    final outerController = buildTestController(
+      hasGeoJson: true,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.outer,
+        timestamp: DateTime.utc(2026, 12, 29),
+        distanceToBoundaryM: 457,
+        bearingToBoundaryDeg: 180,
+        geoJsonLoaded: true,
+      ),
+    );
+    addTearDown(outerController.dispose);
+    await _pumpHome(tester, outerController);
+
+    expect(
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position
+          .maxScrollExtent,
+      0,
+    );
+    for (final label in [
+      '長押しでレース終了',
+      '1分間音を停止する',
+      'Created by Kaito YAMADA',
+      '公式サイト: https://argus-lp.vercel.app/',
+      'お問い合わせ: yamada.orien@gmail.com',
+    ]) {
+      final rect = tester.getRect(find.text(label));
+      expect(rect.top, greaterThan(0));
+      expect(rect.bottom, lessThanOrEqualTo(844));
+    }
+  });
+}
+
+class _CustomGeoJsonFileManager extends FakeFileManager {
+  _CustomGeoJsonFileManager({
+    required super.config,
+    required this.geoJsonText,
+  });
+
+  final String geoJsonText;
+
+  @override
+  Future<XFile?> pickGeoJsonFile() async {
+    return XFile.fromData(
+      utf8.encode(geoJsonText),
+      name: 'wide.geojson',
+      mimeType: 'application/geo+json',
+      path: 'wide.geojson',
+    );
+  }
 }
 
 class _DisplayOnlyHomeController extends AppController {
