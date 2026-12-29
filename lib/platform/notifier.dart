@@ -13,16 +13,19 @@ class Notifier {
     LocalNotificationsClient? notificationsClient,
     AlarmPlayer? alarmPlayer,
     VibrationPlayer? vibrationPlayer,
+    bool Function()? isAndroid,
   })  : _notifications = notificationsClient ??
             FlutterLocalNotificationsClient(
               plugin ?? FlutterLocalNotificationsPlugin(),
             ),
         _alarmPlayer = alarmPlayer ?? const NativeAlarmPlayer(),
-        _vibrationPlayer = vibrationPlayer ?? const NativeVibrationPlayer();
+        _vibrationPlayer = vibrationPlayer ?? const NativeVibrationPlayer(),
+        _isAndroid = isAndroid ?? (() => !kIsWeb && Platform.isAndroid);
 
   final LocalNotificationsClient _notifications;
   AlarmPlayer _alarmPlayer;
   final VibrationPlayer _vibrationPlayer;
+  final bool Function() _isAndroid;
 
   final ValueNotifier<LocationStateStatus> badgeState =
       ValueNotifier<LocationStateStatus>(
@@ -152,7 +155,13 @@ class Notifier {
   }
 
   /// ロック画面と通知欄に、レース監視中の通知を表示します。
+  ///
+  /// Android では geolocator の ForegroundNotificationConfig が常設通知を
+  /// 単独で表示するため、二重表示を防ぐ目的でここではスキップします。
   Future<void> showMonitoringNotification() async {
+    if (_isAndroid()) {
+      return;
+    }
     await initialize();
     const androidDetails = AndroidNotificationDetails(
       _monitoringChannelId,
@@ -189,6 +198,9 @@ class Notifier {
 
   /// レース監視中の通知を消去します。
   Future<void> dismissMonitoringNotification() async {
+    if (_isAndroid()) {
+      return;
+    }
     await initialize();
     await _notifications.cancel(monitoringNotificationId);
   }

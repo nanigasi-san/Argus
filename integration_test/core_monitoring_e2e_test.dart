@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:argus/geo/geo_model.dart';
 import 'package:argus/main.dart';
 import 'package:argus/platform/notifier.dart';
@@ -72,7 +74,7 @@ void main() {
     expect(
       harness.notifications.activeIds
           .contains(Notifier.monitoringNotificationId),
-      isTrue,
+      !Platform.isAndroid,
     );
   }
 

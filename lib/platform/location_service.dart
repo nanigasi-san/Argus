@@ -71,8 +71,8 @@ class LocationSettingsFactory {
         intervalDuration: interval,
         forceLocationManager: false,
         foregroundNotificationConfig: const ForegroundNotificationConfig(
-          notificationTitle: 'ARGUSが位置情報を監視中です',
-          notificationText: '画面を消しても位置情報の追跡は継続されます。',
+          notificationTitle: 'レース中',
+          notificationText: 'ARGUSが位置情報を監視しています',
           notificationChannelName: 'ARGUSバックグラウンド監視',
           enableWakeLock: true,
           setOngoing: true,

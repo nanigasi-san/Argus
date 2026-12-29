@@ -372,13 +372,14 @@ void main() {
     });
 
     test(
-        'showMonitoringNotification configures Android ongoing lock-screen and iOS silent list notifications and dismisses them',
+        'showMonitoringNotification configures iOS silent list notification and dismisses it',
         () async {
       final notifications = FakeLocalNotificationsClient();
       final notifier = Notifier(
         notificationsClient: notifications,
         alarmPlayer: FakeAlarmPlayer(),
         vibrationPlayer: FakeVibrationPlayer(),
+        isAndroid: () => false,
       );
 
       await notifier.showMonitoringNotification();
@@ -386,15 +387,6 @@ void main() {
       final call = notifications.showCalls.single;
       expect(call.title, 'レース中');
       expect(call.body, 'ARGUSが位置情報を監視しています');
-      final android = call.details.android!;
-      expect(android.channelId, 'argus_monitoring_ongoing_v1');
-      expect(android.ongoing, isTrue);
-      expect(android.autoCancel, isFalse);
-      expect(android.playSound, isFalse);
-      expect(android.enableVibration, isFalse);
-      expect(android.onlyAlertOnce, isTrue);
-      expect(android.visibility, NotificationVisibility.public);
-      expect(android.usesChronometer, isTrue);
 
       final ios = call.details.iOS!;
       expect(ios.presentBanner, isFalse);
@@ -405,6 +397,23 @@ void main() {
 
       await notifier.dismissMonitoringNotification();
       expect(notifications.cancelledIds, [Notifier.monitoringNotificationId]);
+    });
+
+    test(
+        'showMonitoringNotification skips duplicate notification on Android where geolocator owns foreground service notification',
+        () async {
+      final notifications = FakeLocalNotificationsClient();
+      final notifier = Notifier(
+        notificationsClient: notifications,
+        alarmPlayer: FakeAlarmPlayer(),
+        vibrationPlayer: FakeVibrationPlayer(),
+        isAndroid: () => true,
+      );
+
+      await notifier.showMonitoringNotification();
+      await notifier.dismissMonitoringNotification();
+      expect(notifications.shownIds, isEmpty);
+      expect(notifications.cancelledIds, isEmpty);
     });
 
     test(
