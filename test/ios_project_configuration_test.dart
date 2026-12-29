@@ -65,24 +65,15 @@ void main() {
       );
     });
 
-    test('uses an ARGUS launch image instead of Flutter placeholders', () {
-      final launchImages = [
-        File('ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage.png'),
-        File(
-          'ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage@2x.png',
-        ),
-        File(
-          'ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage@3x.png',
-        ),
-      ];
+    test('uses a clean white native launch screen for Flutter animated splash',
+        () {
       final launchScreen = File('ios/Runner/Base.lproj/LaunchScreen.storyboard')
           .readAsStringSync();
+      final mainDart = File('lib/main.dart').readAsStringSync();
 
-      for (final image in launchImages) {
-        expect(image.lengthSync(), greaterThan(10000));
-      }
-      expect(launchScreen, contains('contentMode="scaleAspectFit"'));
-      expect(launchScreen, contains('constant="168"'));
+      expect(launchScreen, isNot(contains('imageView')));
+      expect(mainDart, contains('LaunchSplashOverlay'));
+      expect(mainDart, contains('launchSplashDuration: const Duration(seconds: 3)'));
     });
 
     test('bundles the app privacy manifest in Runner resources', () {
