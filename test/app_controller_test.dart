@@ -603,6 +603,128 @@ void main() {
       await controller.stopMonitoring();
     });
 
+    test('future-timestamped standby fix is discarded at start', () async {
+      final controller = _buildController(
+          permissionCoordinator: _GrantedPermissionCoordinator());
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      final gps = controller.locationService as FakeLocationService;
+      gps.standby.add(LocationFix(
+          latitude: .5,
+          longitude: .5,
+          timestamp: DateTime.now().add(const Duration(seconds: 5)),
+          accuracyMeters: 5));
+      await controller.startMonitoring();
+      expect((controller.logger as FakeEventLogger).fixes, isEmpty);
+      expect(controller.isMonitoring, isTrue);
+      await controller.stopMonitoring();
+    });
+
+    test('standby stream error clears cached fix and logs warning', () async {
+      final controller = _buildController(
+          permissionCoordinator: _GrantedPermissionCoordinator());
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      final gps = controller.locationService as FakeLocationService;
+      gps.standby.add(LocationFix(
+          latitude: .5,
+          longitude: .5,
+          timestamp: DateTime.now(),
+          accuracyMeters: 5));
+      gps.standby.addError(StateError('gps unavailable'));
+      expect(
+        controller.logs.any(
+          (entry) =>
+              entry.tag == 'GPS' &&
+              entry.message.contains('Standby location unavailable'),
+        ),
+        isTrue,
+      );
+      await controller.startMonitoring();
+      expect((controller.logger as FakeEventLogger).fixes, isEmpty);
+      expect(controller.isMonitoring, isTrue);
+      await controller.stopMonitoring();
+    });
+
+    test('standby restarts when startMonitoring fails to start GPS', () async {
+      final config = _testConfig();
+      final gps = FakeLocationService(
+        startResult: const LocationServiceStartResult(
+          status: LocationServiceStartStatus.error,
+          message: 'failed',
+        ),
+      );
+      final controller = AppController(
+        stateMachine: StateMachine(config: config),
+        locationService: gps,
+        fileManager: FakeFileManager(config: config),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      expect(gps.standby.hasListener, isTrue);
+      await controller.startMonitoring();
+      expect(controller.isMonitoring, isFalse);
+      expect(gps.standby.hasListener, isTrue);
+    });
+
+    test('standby starts after loading GeoJSON from QR code', () async {
+      final tempDir = await Directory.systemTemp.createTemp('argus_qr_standby');
+      final originalPathProvider = PathProviderPlatform.instance;
+      PathProviderPlatform.instance = _FakePathProviderPlatform(tempDir.path);
+      addTearDown(() async {
+        PathProviderPlatform.instance = originalPathProvider;
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final bundle = await encodeGeoJson(const GeoJsonQrEncodeInput(
+        geoJson: _squareGeoJson,
+        sourceFileName: 'qr_standby.geojson',
+        scheme: GeoJsonQrScheme.agz1,
+      ));
+      final controller = _buildController(
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+      final gps = controller.locationService as FakeLocationService;
+      await controller.initialize();
+      expect(gps.standby.hasListener, isFalse);
+
+      final loaded = await controller.reloadGeoJsonFromQr(bundle.qrTexts.first);
+      expect(loaded, isTrue);
+      expect(gps.standby.hasListener, isTrue);
+    });
+
+    test('openLocationSettings returns false and logs warning on error',
+        () async {
+      final coordinator = _TrackingPermissionCoordinator(
+        openLocationSettingsError: StateError('settings failed'),
+      );
+      final controller = _buildController(permissionCoordinator: coordinator);
+      addTearDown(controller.dispose);
+
+      final opened = await controller.openLocationSettings();
+
+      expect(opened, isFalse);
+      expect(coordinator.openLocationSettingsCount, 1);
+      expect(
+        controller.logs.any(
+          (entry) => entry.message.contains('Failed to open location settings'),
+        ),
+        isTrue,
+      );
+    });
+
     test('loading new GeoJSON resets to init and stops alarm', () async {
       final config = _testConfig();
       final stateMachine = StateMachine(config: config);
@@ -1814,6 +1936,7 @@ class _TrackingPermissionCoordinator extends PermissionCoordinator {
     MonitoringPermissionState? notificationState,
     this.openSettingsResult = false,
     this.openSettingsError,
+    this.openLocationSettingsError,
   })  : _refreshState = refreshState ?? _grantedMonitoringPermissionState(),
         _completeState = completeState ?? _grantedMonitoringPermissionState(),
         _notificationState =
@@ -1824,11 +1947,13 @@ class _TrackingPermissionCoordinator extends PermissionCoordinator {
   final MonitoringPermissionState _notificationState;
   final bool openSettingsResult;
   final Object? openSettingsError;
+  final Object? openLocationSettingsError;
 
   int refreshCount = 0;
   int completeSetupCount = 0;
   int requestNotificationCount = 0;
   int openSettingsCount = 0;
+  int openLocationSettingsCount = 0;
 
   @override
   Future<bool> openSettings() async {
@@ -1837,6 +1962,15 @@ class _TrackingPermissionCoordinator extends PermissionCoordinator {
       throw openSettingsError!;
     }
     return openSettingsResult;
+  }
+
+  @override
+  Future<bool> openLocationSettings() async {
+    openLocationSettingsCount += 1;
+    if (openLocationSettingsError != null) {
+      throw openLocationSettingsError!;
+    }
+    return true;
   }
 
   @override
@@ -2022,8 +2156,11 @@ class FakeLocationService implements StandbyLocationService {
   @override
   Stream<LocationFix> standbyFixes() => standby.stream;
 
-  FakeLocationService();
+  FakeLocationService({
+    this.startResult = const LocationServiceStartResult.started(),
+  });
 
+  final LocationServiceStartResult startResult;
   final StreamController<LocationFix> _controller =
       StreamController<LocationFix>.broadcast();
 
@@ -2037,9 +2174,9 @@ class FakeLocationService implements StandbyLocationService {
 
   @override
   Future<LocationServiceStartResult> start(AppConfig config) async {
-    started = true;
+    started = startResult.status == LocationServiceStartStatus.started;
     startCount += 1;
-    return const LocationServiceStartResult.started();
+    return startResult;
   }
 
   @override

@@ -367,6 +367,77 @@ void main() {
       expect(opened, isTrue);
       expect(openSettingsCount, 1);
     });
+
+    test('openLocationSettings proxies to provided callback', () async {
+      var openLocationSettingsCount = 0;
+      final coordinator = PermissionCoordinator(
+        gateway: _FakePermissionGateway(),
+        openSettings: () async => true,
+        openLocationSettings: () async {
+          openLocationSettingsCount += 1;
+          return true;
+        },
+        locationServicesEnabled: () async => true,
+      );
+
+      final opened = await coordinator.openLocationSettings();
+
+      expect(opened, isTrue);
+      expect(openLocationSettingsCount, 1);
+    });
+
+    test(
+        'requestNotificationPermission opens app settings on Android when permanently denied',
+        () async {
+      final gateway = _FakePermissionGateway(
+        notificationStatusValue: PermissionStatus.denied,
+        notificationRequestResult: PermissionStatus.permanentlyDenied,
+      );
+      var openSettingsCount = 0;
+      final coordinator = PermissionCoordinator(
+        gateway: gateway,
+        openSettings: () async {
+          openSettingsCount += 1;
+          return true;
+        },
+        openLocationSettings: () async => true,
+        locationServicesEnabled: () async => true,
+        isIOS: false,
+      );
+
+      final state = await coordinator.requestNotificationPermission();
+
+      expect(gateway.requestNotificationCount, 1);
+      expect(openSettingsCount, 1);
+      expect(state.notificationGranted, isFalse);
+      expect(state.requiresNotificationAppSettings, isTrue);
+    });
+
+    test(
+        'iOS requestNotificationPermission does not auto-open app settings when permanently denied',
+        () async {
+      final gateway = _FakePermissionGateway(
+        notificationStatusValue: PermissionStatus.denied,
+        notificationRequestResult: PermissionStatus.permanentlyDenied,
+      );
+      var openSettingsCount = 0;
+      final coordinator = PermissionCoordinator(
+        gateway: gateway,
+        openSettings: () async {
+          openSettingsCount += 1;
+          return true;
+        },
+        openLocationSettings: () async => true,
+        locationServicesEnabled: () async => true,
+        isIOS: true,
+      );
+
+      final state = await coordinator.requestNotificationPermission();
+
+      expect(gateway.requestNotificationCount, 1);
+      expect(openSettingsCount, 0);
+      expect(state.notificationGranted, isFalse);
+    });
   });
 }
 

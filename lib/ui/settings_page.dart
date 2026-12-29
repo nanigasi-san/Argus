@@ -75,6 +75,18 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<void> _openLocationSettings(AppController controller) async {
+    final opened = await controller.openLocationSettings();
+    if (!mounted || opened) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('位置情報設定を開けませんでした。'),
+      ),
+    );
+  }
+
   Future<void> _initializeControllers() async {
     // デフォルト値を読み込む
     try {
@@ -292,19 +304,22 @@ class _SettingsPageState extends State<SettingsPage> {
                       16 + viewPadding.bottom,
                     ),
                     children: [
-                      MonitoringPermissionCard(
-                        permissionState: controller.monitoringPermissionState,
-                        onOpenMonitoringSetup: () async {
-                          await showBackgroundLocationDisclosure(context);
-                        },
-                        onRequestNotifications:
-                            controller.requestNotificationPermission,
-                        onRefresh: controller.refreshMonitoringPermissionState,
-                        onOpenSettings: isIOS
-                            ? () => _openPermissionSettings(controller)
-                            : null,
-                      ),
-                      const SizedBox(height: 16),
+                      if (controller.shouldShowPermissionSetupCard) ...[
+                        MonitoringPermissionCard(
+                          permissionState: controller.monitoringPermissionState,
+                          onOpenMonitoringSetup: () async {
+                            await showBackgroundLocationDisclosure(context);
+                          },
+                          onRequestNotifications:
+                              controller.requestNotificationPermission,
+                          onRefresh: controller.refreshMonitoringPermissionState,
+                          onOpenSettings: () =>
+                              _openPermissionSettings(controller),
+                          onOpenLocationSettings: () =>
+                              _openLocationSettings(controller),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
                       ListTile(
                         key: const Key('privacyPolicyTile'),
                         contentPadding: EdgeInsets.zero,

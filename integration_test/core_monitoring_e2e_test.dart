@@ -210,8 +210,10 @@ void main() {
     await harness.controller.refreshMonitoringPermissionState();
     await boot(tester);
     expect(harness.controller.canStartMonitoring, isFalse);
-    expect(find.text('監視開始前に位置情報の設定が必要です'), findsOneWidget);
-    await tester.tap(find.text('監視開始前に設定する'));
+    expect(find.byKey(const Key('monitoring-permission-card')), findsOneWidget);
+    expect(find.byKey(const Key('permission-item-location-always')),
+        findsOneWidget);
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
     await tester.pumpAndSettle();
     expect(find.text('バックグラウンド位置情報の開示'), findsOneWidget);
     // OS still denies permission: disclosure alone must not permit START.
@@ -222,10 +224,10 @@ void main() {
     expect(harness.controller.canStartMonitoring, isFalse);
     expect(harness.location.startCount, 0);
     harness.permissions.granted = true;
-    await tester.tap(find.text('状態を更新'));
+    await tester.tap(find.byKey(const Key('permission-refresh-button')));
     await tester.pumpAndSettle();
     expect(harness.controller.canStartMonitoring, isTrue);
-    expect(find.text('監視開始前に位置情報の設定が必要です'), findsNothing);
+    expect(find.byKey(const Key('monitoring-permission-card')), findsNothing);
     await start(tester);
     await emit(tester, inside, 0, LocationStateStatus.inner);
     expectAlert(false);

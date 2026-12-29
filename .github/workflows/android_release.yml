@@ -61,6 +61,7 @@ jobs:
         id: restore
         run: python3 scripts/android_release.py restore_check
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        if: steps.restore.outputs.build_required == 'true'
         with:
           distribution: temurin
           java-version: "17"
@@ -69,6 +70,7 @@ jobs:
         with:
           flutter-version: "3.44.1"
           channel: stable
+          cache: true
       - name: Restore release signing key
         if: steps.restore.outputs.build_required == 'true'
         env:

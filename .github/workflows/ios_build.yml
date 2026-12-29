@@ -5,7 +5,11 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["*"]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
@@ -14,6 +18,7 @@ concurrency:
 jobs:
   build:
     name: iOS Build
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
     timeout-minutes: 20
 
@@ -71,7 +76,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload native test results
-        if: always()
+        if: failure() || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
           name: ios-native-test-results
@@ -80,5 +85,5 @@ jobs:
             build/ios-native-tests/run.log
             build/ios-native-tests/boot-screen.png
             build/ios-native-tests/Tests.xcresult/
-          retention-days: 14
+          retention-days: 7
           if-no-files-found: warn

@@ -946,6 +946,15 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<bool> openLocationSettings() async {
+    try {
+      return await permissionCoordinator.openLocationSettings();
+    } catch (error) {
+      _logWarning('APP', 'Failed to open location settings: $error');
+      return false;
+    }
+  }
+
   Future<void> completeMonitoringPermissionSetup() async {
     _monitoringPermissionState =
         await permissionCoordinator.completeMonitoringSetup();

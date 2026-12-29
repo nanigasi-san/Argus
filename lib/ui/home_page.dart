@@ -17,7 +17,6 @@ import 'compass_navigation_card.dart';
 import 'monitoring_permission_card.dart';
 import 'qr_generator_page.dart';
 import 'qr_scanner_page.dart';
-import 'garmin_transfer_page.dart';
 import 'settings_page.dart';
 
 enum _LoadFileAction {
@@ -33,7 +32,6 @@ class HomePage extends StatelessWidget {
     return Consumer<AppController>(
       builder: (context, controller, _) {
         final snapshot = controller.snapshot;
-        final isIOS = Theme.of(context).platform == TargetPlatform.iOS;
         final showNav = controller.developerMode ||
             (snapshot.status == LocationStateStatus.outer &&
                 controller.navigationEnabled);
@@ -61,9 +59,10 @@ class HomePage extends StatelessWidget {
                 onRequestNotifications:
                     controller.requestNotificationPermission,
                 onRefresh: controller.refreshMonitoringPermissionState,
-                onOpenSettings: isIOS
-                    ? () => _openPermissionSettings(context, controller)
-                    : null,
+                onOpenSettings: () =>
+                    _openPermissionSettings(context, controller),
+                onOpenLocationSettings: () =>
+                    _openLocationSettings(context, controller),
               )
             : null;
 
@@ -107,6 +106,22 @@ Future<void> _openPermissionSettings(
   ScaffoldMessenger.of(context).showSnackBar(
     const SnackBar(
       content: Text('アプリ設定を開けませんでした。'),
+      behavior: SnackBarBehavior.floating,
+    ),
+  );
+}
+
+Future<void> _openLocationSettings(
+  BuildContext context,
+  AppController controller,
+) async {
+  final opened = await controller.openLocationSettings();
+  if (!context.mounted || opened) {
+    return;
+  }
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text('位置情報設定を開けませんでした。'),
       behavior: SnackBarBehavior.floating,
     ),
   );
@@ -841,7 +856,6 @@ class _OverflowMenu extends StatelessWidget {
       itemBuilder: (context) => const [
         PopupMenuItem(value: 1, child: Text('設定')),
         PopupMenuItem(value: 2, child: Text('QRコードを生成')),
-        PopupMenuItem(value: 3, child: Text('GARMINに送る')),
       ],
       onSelected: (value) {
         if (value == 1) {
@@ -850,10 +864,6 @@ class _OverflowMenu extends StatelessWidget {
           );
         } else if (value == 2) {
           _showQrGenerationNotice(context);
-        } else if (value == 3) {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const GarminTransferPage()),
-          );
         }
       },
     );

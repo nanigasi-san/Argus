@@ -33,7 +33,7 @@ void main() {
     expect(controller.terminationCount, 1);
   });
 
-  testWidgets('ArgusApp does not terminate monitoring on pause or hidden',
+  testWidgets('ArgusApp pauses standby without terminating monitoring on pause',
       (tester) async {
     final controller = _LifecycleController();
 
@@ -42,6 +42,7 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     await tester.pump();
 
+    expect(controller.pauseCount, 1);
     expect(controller.terminationCount, 0);
   });
 
@@ -75,6 +76,7 @@ class _LifecycleController extends AppController {
 
   int refreshCount = 0;
   int resumeCount = 0;
+  int pauseCount = 0;
   int terminationCount = 0;
 
   @override
@@ -85,6 +87,11 @@ class _LifecycleController extends AppController {
   @override
   Future<void> handleAppResumed() async {
     resumeCount += 1;
+  }
+
+  @override
+  Future<void> handleAppPaused() async {
+    pauseCount += 1;
   }
 
   @override

@@ -671,7 +671,9 @@ void main() {
     expect(find.text('バックグラウンド位置情報の開示'), findsNothing);
   });
 
-  testWidgets('permission card setup action opens disclosure', (tester) async {
+  testWidgets(
+      'permission card shows only incomplete permission sections and opens disclosure',
+      (tester) async {
     final controller = buildTestController(
       hasGeoJson: true,
       permissionState: const MonitoringPermissionState(
@@ -683,10 +685,70 @@ void main() {
     );
 
     await _pumpHome(tester, controller);
-    await tester.tap(find.text('監視開始前に設定する'));
+    expect(find.byKey(const Key('permission-item-location-services')),
+        findsNothing);
+    expect(find.byKey(const Key('permission-item-location-always')),
+        findsOneWidget);
+    expect(find.byKey(const Key('permission-item-notification')),
+        findsOneWidget);
+    expect(find.text('位置情報：「常に許可」'), findsOneWidget);
+    expect(find.text('通知：「許可」'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
     await tester.pumpAndSettle();
 
     expect(find.text('バックグラウンド位置情報の開示'), findsOneWidget);
+  });
+
+  testWidgets('permission card opens location settings when services are off',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator();
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: false,
+      ),
+    );
+
+    await _pumpHome(tester, controller);
+    expect(find.byKey(const Key('permission-item-location-services')),
+        findsOneWidget);
+    expect(find.byKey(const Key('permission-item-location-always')),
+        findsNothing);
+    expect(find.byKey(const Key('permission-item-notification')), findsNothing);
+    expect(find.text('端末の位置情報：「オン」'), findsOneWidget);
+
+    await tester
+        .tap(find.byKey(const Key('permission-item-location-services')));
+    await tester.pumpAndSettle();
+
+    expect(coordinator.openLocationSettingsCount, 1);
+  });
+
+  testWidgets('permission card shows snackbar when location settings fail',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator(locationResult: false);
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: false,
+      ),
+    );
+
+    await _pumpHome(tester, controller);
+    await tester
+        .tap(find.byKey(const Key('permission-item-location-services')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('位置情報設定を開けませんでした。'), findsOneWidget);
   });
 
   testWidgets('iOS permission card opens settings only after user action',
@@ -705,8 +767,9 @@ void main() {
     );
 
     await _pumpHome(tester, controller, platform: TargetPlatform.iOS);
+    expect(find.text('位置情報：「常に」'), findsOneWidget);
     expect(coordinator.openSettingsCount, 0);
-    await tester.tap(find.text('アプリ設定を開く'));
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
     await tester.pumpAndSettle();
 
     expect(coordinator.openSettingsCount, 1);
@@ -727,16 +790,106 @@ void main() {
     );
 
     await _pumpHome(tester, controller, platform: TargetPlatform.iOS);
-    await tester.tap(find.text('アプリ設定を開く'));
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
     await tester.pumpAndSettle();
 
     expect(find.text('アプリ設定を開けませんでした。'), findsOneWidget);
   });
 
-  testWidgets('iOS hides settings before a permission request is denied',
+  testWidgets('permission card opens app settings when notifications permanently denied',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator();
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.permanentlyDenied,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: true,
+      ),
+    );
+
+    await _pumpHome(tester, controller);
+    expect(find.text('通知の設定'), findsOneWidget);
+    expect(find.byKey(const Key('permission-item-notification')),
+        findsOneWidget);
+    expect(find.byKey(const Key('permission-item-location-always')),
+        findsNothing);
+    expect(find.byKey(const Key('permission-item-location-services')),
+        findsNothing);
+
+    await tester.tap(find.byKey(const Key('permission-item-notification')));
+    await tester.pumpAndSettle();
+
+    expect(coordinator.openSettingsCount, 1);
+  });
+
+  testWidgets('permission card requests notification permission and hides once granted',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator(
+      notificationAfterRequest: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: true,
+      ),
+    );
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.denied,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: true,
+      ),
+    );
+
+    await _pumpHome(tester, controller);
+    expect(find.byKey(const Key('permission-item-notification')),
+        findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('permission-item-notification')));
+    await tester.pumpAndSettle();
+
+    expect(coordinator.requestNotificationCount, 1);
+    expect(find.byKey(const Key('monitoring-permission-card')), findsNothing);
+  });
+
+  testWidgets('second finger does not interrupt five-second finish hold',
       (tester) async {
     final controller = buildTestController(
       hasGeoJson: true,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.inner,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await _pumpHome(tester, controller);
+    final button = find.byKey(const Key('finish-race-button'));
+    await tester.ensureVisible(button);
+    final center = tester.getCenter(button);
+
+    final firstFinger = await tester.startGesture(center);
+    await tester.pump(const Duration(seconds: 3));
+    final secondFinger = await tester.startGesture(center + const Offset(8, 0));
+    await tester.pump(const Duration(milliseconds: 200));
+    await secondFinger.up();
+    await tester.pump(const Duration(milliseconds: 1800));
+    expect(controller.snapshot.status, LocationStateStatus.waitStart);
+    await firstFinger.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('iOS opens disclosure before a permission request is denied',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator();
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
       permissionState: const MonitoringPermissionState(
         notificationStatus: PermissionStatus.granted,
         locationWhenInUseStatus: PermissionStatus.denied,
@@ -747,8 +900,11 @@ void main() {
 
     await _pumpHome(tester, controller, platform: TargetPlatform.iOS);
 
-    expect(find.text('監視開始前に設定する'), findsOneWidget);
-    expect(find.text('アプリ設定を開く'), findsNothing);
+    expect(find.text('位置情報：「常に」'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
+    await tester.pumpAndSettle();
+    expect(coordinator.openSettingsCount, 0);
+    expect(find.text('バックグラウンド位置情報の開示'), findsOneWidget);
   });
 
   testWidgets('tapping wait-start status starts monitoring when permitted',
@@ -975,12 +1131,15 @@ void main() {
     expect(find.text('QRコードを読み込む'), findsOneWidget);
   });
 
-  testWidgets('overflow menu opens settings page', (tester) async {
+  testWidgets('overflow menu opens settings page and omits Garmin transfer',
+      (tester) async {
     final controller = buildTestController(hasGeoJson: true);
 
     await _pumpHome(tester, controller);
     await tester.tap(find.byType(PopupMenuButton<int>));
     await tester.pumpAndSettle();
+    expect(find.text('GARMINに送る'), findsNothing);
+    expect(find.text('QRコードを生成'), findsOneWidget);
     await tester.tap(find.text('設定'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -1162,14 +1321,40 @@ class _GrantedPermissionCoordinator extends PermissionCoordinator {
 }
 
 class _SettingsPermissionCoordinator extends PermissionCoordinator {
-  _SettingsPermissionCoordinator({this.result = true});
+  _SettingsPermissionCoordinator({
+    this.result = true,
+    this.locationResult = true,
+    this.notificationAfterRequest,
+  });
 
   final bool result;
+  final bool locationResult;
+  final MonitoringPermissionState? notificationAfterRequest;
   int openSettingsCount = 0;
+  int openLocationSettingsCount = 0;
+  int requestNotificationCount = 0;
 
   @override
   Future<bool> openSettings() async {
     openSettingsCount += 1;
     return result;
+  }
+
+  @override
+  Future<bool> openLocationSettings() async {
+    openLocationSettingsCount += 1;
+    return locationResult;
+  }
+
+  @override
+  Future<MonitoringPermissionState> requestNotificationPermission() async {
+    requestNotificationCount += 1;
+    return notificationAfterRequest ??
+        const MonitoringPermissionState(
+          notificationStatus: PermissionStatus.granted,
+          locationWhenInUseStatus: PermissionStatus.granted,
+          locationAlwaysStatus: PermissionStatus.granted,
+          locationServicesEnabled: true,
+        );
   }
 }

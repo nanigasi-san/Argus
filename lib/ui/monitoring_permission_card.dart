@@ -11,6 +11,7 @@ class MonitoringPermissionCard extends StatelessWidget {
     required this.onRequestNotifications,
     required this.onRefresh,
     this.onOpenSettings,
+    this.onOpenLocationSettings,
   });
 
   final MonitoringPermissionState permissionState;
@@ -18,15 +19,67 @@ class MonitoringPermissionCard extends StatelessWidget {
   final AsyncCallback onRequestNotifications;
   final AsyncCallback onRefresh;
   final AsyncCallback? onOpenSettings;
+  final AsyncCallback? onOpenLocationSettings;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final needsMonitoringSetup = !permissionState.canStartMonitoring;
+    final needsLocationServices = !permissionState.locationServicesEnabled;
+    final needsLocationPermission = !permissionState.locationAlwaysGranted;
     final needsNotifications = !permissionState.notificationGranted;
 
+    if (!needsLocationServices &&
+        !needsLocationPermission &&
+        !needsNotifications) {
+      return const SizedBox.shrink();
+    }
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isIOS = theme.platform == TargetPlatform.iOS;
+    final needsMonitoringSetup = !permissionState.canStartMonitoring;
+
+    final locationServicesAction = isIOS
+        ? (onOpenSettings ?? onOpenLocationSettings ?? onOpenMonitoringSetup)
+        : (onOpenLocationSettings ?? onOpenMonitoringSetup);
+    final locationPermissionAction = (isIOS &&
+            permissionState.requiresLocationAppSettings &&
+            onOpenSettings != null)
+        ? onOpenSettings!
+        : onOpenMonitoringSetup;
+    final notificationAction = (permissionState.requiresNotificationAppSettings &&
+            onOpenSettings != null)
+        ? onOpenSettings!
+        : onRequestNotifications;
+
+    final items = <Widget>[
+      if (needsLocationServices)
+        _PermissionActionSection(
+          key: const Key('permission-item-location-services'),
+          icon: Icons.location_on_outlined,
+          permissionName: '端末の位置情報',
+          targetValue: 'オン',
+          onTap: locationServicesAction,
+        ),
+      if (needsLocationPermission)
+        _PermissionActionSection(
+          key: const Key('permission-item-location-always'),
+          icon: Icons.gps_fixed,
+          permissionName: '位置情報',
+          targetValue: isIOS ? '常に' : '常に許可',
+          onTap: locationPermissionAction,
+        ),
+      if (needsNotifications)
+        _PermissionActionSection(
+          key: const Key('permission-item-notification'),
+          icon: Icons.notifications_none,
+          permissionName: '通知',
+          targetValue: '許可',
+          onTap: notificationAction,
+        ),
+    ];
+
     return Card(
+      key: const Key('monitoring-permission-card'),
       margin: EdgeInsets.zero,
       color: colorScheme.surfaceContainerHighest,
       child: Padding(
@@ -35,7 +88,6 @@ class MonitoringPermissionCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
                   needsMonitoringSetup
@@ -45,82 +97,29 @@ class MonitoringPermissionCard extends StatelessWidget {
                       ? colorScheme.primary
                       : colorScheme.secondary,
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        needsMonitoringSetup
-                            ? '監視開始前に位置情報の設定が必要です'
-                            : '通知権限を許可すると警告を見逃しにくくなります',
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        permissionState.setupSummary,
-                        style: theme.textTheme.bodyMedium,
-                      ),
-                    ],
+                  child: Text(
+                    needsMonitoringSetup ? '監視開始前に必要な設定' : '通知の設定',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _StatusChip(
-                  label: '通知',
-                  granted: permissionState.notificationGranted,
-                ),
-                _StatusChip(
-                  label: '使用中の位置情報',
-                  granted: permissionState.locationWhenInUseGranted,
-                ),
-                _StatusChip(
-                  label: '常に許可',
-                  granted: permissionState.locationAlwaysGranted,
-                ),
-                _StatusChip(
-                  label: '端末の位置情報サービス',
-                  granted: permissionState.locationServicesEnabled,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                if (needsMonitoringSetup)
-                  FilledButton.icon(
-                    onPressed: onOpenMonitoringSetup,
-                    icon: const Icon(Icons.gps_fixed),
-                    label: const Text('監視開始前に設定する'),
-                  ),
-                if (needsNotifications)
-                  OutlinedButton.icon(
-                    onPressed: onRequestNotifications,
-                    icon: const Icon(Icons.notifications_active_outlined),
-                    label: const Text('通知を許可'),
-                  ),
-                if (needsMonitoringSetup &&
-                    permissionState.shouldOfferSettings &&
-                    onOpenSettings != null)
-                  OutlinedButton.icon(
-                    onPressed: onOpenSettings,
-                    icon: const Icon(Icons.settings_outlined),
-                    label: const Text('アプリ設定を開く'),
-                  ),
-                TextButton.icon(
+                IconButton(
+                  key: const Key('permission-refresh-button'),
                   onPressed: onRefresh,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('状態を更新'),
+                  icon: const Icon(Icons.refresh, size: 20),
+                  tooltip: '状態を更新',
+                  visualDensity: VisualDensity.compact,
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              items[i],
+            ],
           ],
         ),
       ),
@@ -128,37 +127,83 @@ class MonitoringPermissionCard extends StatelessWidget {
   }
 }
 
-class _StatusChip extends StatelessWidget {
-  const _StatusChip({
-    required this.label,
-    required this.granted,
+class _PermissionActionSection extends StatelessWidget {
+  const _PermissionActionSection({
+    super.key,
+    required this.icon,
+    required this.permissionName,
+    required this.targetValue,
+    required this.onTap,
   });
 
-  final String label;
-  final bool granted;
+  final IconData icon;
+  final String permissionName;
+  final String targetValue;
+  final AsyncCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final foregroundColor =
-        granted ? colorScheme.primary : colorScheme.onSurfaceVariant;
-    final backgroundColor = granted
-        ? colorScheme.primaryContainer
-        : colorScheme.surfaceContainerHigh;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
 
-    return Chip(
-      avatar: Icon(
-        granted ? Icons.check_circle_outline : Icons.error_outline,
-        size: 18,
-        color: foregroundColor,
+    return Material(
+      color: colorScheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colorScheme.outlineVariant),
       ),
-      label: Text(label),
-      labelStyle: TextStyle(
-        color: foregroundColor,
-        fontWeight: FontWeight.w700,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: colorScheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    children: [
+                      TextSpan(text: '$permissionName：'),
+                      TextSpan(
+                        text: '「$targetValue」',
+                        style: TextStyle(
+                          color: colorScheme.primary,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '設定する',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: colorScheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.arrow_forward,
+                    size: 16,
+                    color: colorScheme.primary,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
-      backgroundColor: backgroundColor,
-      side: BorderSide.none,
     );
   }
 }

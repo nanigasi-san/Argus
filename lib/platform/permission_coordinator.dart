@@ -88,6 +88,19 @@ class MonitoringPermissionState {
   bool get canStartMonitoring =>
       locationServicesEnabled && locationAlwaysGranted;
 
+  bool get hasIncompletePermissions =>
+      !canStartMonitoring || !notificationGranted;
+
+  bool get requiresNotificationAppSettings =>
+      notificationStatus.isPermanentlyDenied || notificationStatus.isRestricted;
+
+  bool get requiresLocationAppSettings =>
+      locationWhenInUseStatus.isPermanentlyDenied ||
+      locationWhenInUseStatus.isRestricted ||
+      locationAlwaysStatus.isPermanentlyDenied ||
+      locationAlwaysStatus.isRestricted ||
+      (shouldOfferSettings && locationServicesEnabled);
+
   String get monitoringBlockedMessage {
     if (!locationServicesEnabled) {
       return '端末の位置情報サービスを有効にしてください。';
@@ -204,7 +217,13 @@ class PermissionCoordinator {
 
   Future<MonitoringPermissionState> requestNotificationPermission() async {
     await _gateway.requestNotification();
-    return refreshMonitoringPermissionState();
+    final state = await refreshMonitoringPermissionState();
+    if (!_isIOS &&
+        !state.notificationGranted &&
+        _needsManualSettings(state.notificationStatus)) {
+      await _openAppSettings();
+    }
+    return state;
   }
 
   Future<MonitoringPermissionState> completeMonitoringSetup() async {
@@ -256,6 +275,8 @@ class PermissionCoordinator {
   }
 
   Future<bool> openSettings() => _openAppSettings();
+
+  Future<bool> openLocationSettings() => _openLocationSettings();
 
   bool _isGranted(PermissionStatus status) {
     return status.isGranted || status.isLimited || status.isProvisional;

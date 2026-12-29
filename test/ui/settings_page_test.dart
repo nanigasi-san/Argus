@@ -158,7 +158,17 @@ void main() {
     expect(controller.developerMode, isTrue);
   });
 
-  testWidgets('permission card opens disclosure flow', (tester) async {
+  testWidgets('hides permission card when all permissions are granted',
+      (tester) async {
+    final controller = buildTestController(hasGeoJson: true);
+
+    await _pumpSettings(tester, controller);
+
+    expect(find.byKey(const Key('monitoring-permission-card')), findsNothing);
+  });
+
+  testWidgets('permission card shows only incomplete items and opens disclosure',
+      (tester) async {
     final controller = buildTestController(
       hasGeoJson: true,
       permissionState: const MonitoringPermissionState(
@@ -171,7 +181,15 @@ void main() {
 
     await _pumpSettings(tester, controller);
 
-    await tester.tap(find.text('監視開始前に設定する'));
+    expect(find.byKey(const Key('monitoring-permission-card')), findsOneWidget);
+    expect(find.byKey(const Key('permission-item-location-always')),
+        findsOneWidget);
+    expect(find.byKey(const Key('permission-item-location-services')),
+        findsNothing);
+    expect(find.byKey(const Key('permission-item-notification')), findsNothing);
+    expect(find.text('位置情報：「常に許可」'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
     await tester.pumpAndSettle();
 
     expect(find.text('バックグラウンド位置情報の開示'), findsOneWidget);
@@ -200,7 +218,7 @@ void main() {
     );
 
     expect(controller.openPermissionSettingsCalls, 0);
-    await tester.tap(find.text('アプリ設定を開く'));
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
     await tester.pumpAndSettle();
 
     expect(controller.openPermissionSettingsCalls, 1);
@@ -223,10 +241,29 @@ void main() {
       controller,
       platform: TargetPlatform.iOS,
     );
-    await tester.tap(find.text('アプリ設定を開く'));
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
     await tester.pumpAndSettle();
 
     expect(find.text('アプリ設定を開けませんでした。'), findsOneWidget);
+  });
+
+  testWidgets('location settings failure shows guidance', (tester) async {
+    final controller = _RecordingSettingsController(
+      openLocationSettingsResult: false,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: false,
+      ),
+    );
+
+    await _pumpSettings(tester, controller);
+    await tester
+        .tap(find.byKey(const Key('permission-item-location-services')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('位置情報設定を開けませんでした。'), findsOneWidget);
   });
 
   testWidgets('iOS alarm preview toggles and stops when settings closes',
@@ -386,11 +423,54 @@ void main() {
     expect(find.textContaining('範囲で入力してください'), findsWidgets);
     expect(controller.updateConfigCalls, 0);
   });
+
+  testWidgets('valid settings values are normalized and saved', (tester) async {
+    final controller = _RecordingSettingsController();
+    final originalVolume = controller.config!.alarmVolume;
+
+    await _pumpSettings(tester, controller);
+    await _enterFieldText(tester, const Key('innerBufferField'), '0');
+    await _enterFieldText(tester, const Key('pollingIntervalField'), '2');
+    await _enterFieldText(tester, const Key('gpsAccuracyField'), '55.5');
+    await _enterFieldText(tester, const Key('leaveConfirmSamplesField'), '4');
+    await _enterFieldText(tester, const Key('leaveConfirmSecondsField'), '12');
+    await _invokeSaveButton(tester);
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(controller.updateConfigCalls, 1);
+    expect(controller.savedConfig?.innerBufferM, 0);
+    expect(controller.savedConfig?.alarmVolume, originalVolume);
+    expect(controller.savedConfig?.effectiveFastSampleIntervalS, 2);
+    expect(controller.savedConfig?.gpsAccuracyBadMeters, 55.5);
+    expect(controller.savedConfig?.leaveConfirmSamples, 4);
+    expect(controller.savedConfig?.leaveConfirmSeconds, 12);
+    expect(find.text('設定を反映しました'), findsOneWidget);
+  });
+
+  testWidgets('empty fields save with defaults and slider updates volume',
+      (tester) async {
+    final controller = _RecordingSettingsController();
+
+    await _pumpSettings(tester, controller);
+    await _enterFieldText(tester, const Key('innerBufferField'), '');
+    await _enterFieldText(tester, const Key('pollingIntervalField'), '');
+    await _scrollUntilVisible(tester, find.byType(Slider));
+    await tester.drag(find.byType(Slider), const Offset(100, 0));
+    await tester.pump();
+    await _invokeSaveButton(tester);
+
+    expect(controller.updateConfigCalls, 1);
+    expect(controller.savedConfig, isNotNull);
+    expect(controller.savedConfig!.innerBufferM, AppConfig.defaultInnerBufferM);
+    expect(controller.savedConfig!.alarmVolume, greaterThan(0.5));
+    expect(find.text('設定を反映しました'), findsOneWidget);
+  });
 }
 
 class _RecordingSettingsController extends AppController {
   _RecordingSettingsController({
     this.openPermissionSettingsResult = true,
+    this.openLocationSettingsResult = true,
     this.alarmPreviewStartResult = true,
     this.reportPreviewPlaying,
     this.reportCanPreview,
@@ -417,6 +497,7 @@ class _RecordingSettingsController extends AppController {
     );
   }
   final bool openPermissionSettingsResult;
+  final bool openLocationSettingsResult;
   final bool alarmPreviewStartResult;
   final bool? reportPreviewPlaying;
   final bool? reportCanPreview;
@@ -425,6 +506,7 @@ class _RecordingSettingsController extends AppController {
   Object? updateConfigError;
   int updateConfigCalls = 0;
   int openPermissionSettingsCalls = 0;
+  int openLocationSettingsCalls = 0;
 
   @override
   bool get isAlarmPreviewPlaying =>
@@ -445,6 +527,12 @@ class _RecordingSettingsController extends AppController {
   Future<bool> openPermissionSettings() async {
     openPermissionSettingsCalls += 1;
     return openPermissionSettingsResult;
+  }
+
+  @override
+  Future<bool> openLocationSettings() async {
+    openLocationSettingsCalls += 1;
+    return openLocationSettingsResult;
   }
 
   @override
