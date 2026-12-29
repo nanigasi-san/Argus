@@ -534,25 +534,28 @@ class _BrandHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Image.asset('icon.png', width: 32, height: 32),
-        const SizedBox(width: 12),
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'ARGUS',
-              style: theme.textTheme.titleLarge?.copyWith(
-                letterSpacing: 2.0,
-                fontWeight: FontWeight.w800,
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.asset('icon.png', width: 32, height: 32),
+          const SizedBox(width: 12),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'ARGUS',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  letterSpacing: 2.0,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
-            ),
-          ],
-        ),
-      ],
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -570,10 +573,13 @@ class _GpsAccuracyInfo extends StatelessWidget {
       children: [
         Icon(Icons.my_location, size: 14, color: color),
         const SizedBox(width: 4),
-        Text(
-          'GPS精度: ${accuracyM?.toStringAsFixed(1) ?? '-'} m',
-          style: TextStyle(fontSize: 13, color: color),
-          textAlign: TextAlign.center,
+        Flexible(
+          child: Text(
+            'GPS精度: ${accuracyM?.toStringAsFixed(1) ?? '-'} m',
+            style: TextStyle(fontSize: 13, color: color),
+            textAlign: TextAlign.center,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
       ],
     );
@@ -1136,9 +1142,11 @@ class _LargeStatusDisplay extends StatelessWidget {
         (availableHeight != null && availableHeight!.isFinite)
             ? availableHeight! * (showCompass ? 0.34 : 0.42)
             : widthBased;
+    final minCircleSize = showCompass ? 170.0 : 180.0;
+    final maxCircleSize = math.max(minCircleSize, screenSize.shortestSide * 0.9);
     final circleSize = math
         .min(widthBased, heightBased)
-        .clamp(showCompass ? 170.0 : 180.0, screenSize.shortestSide * 0.9)
+        .clamp(minCircleSize, maxCircleSize)
         .toDouble();
 
     Widget buildLabel(String text, TextStyle style, {Key? key}) {

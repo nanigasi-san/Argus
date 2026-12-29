@@ -194,8 +194,7 @@ class AppController extends ChangeNotifier {
   bool get canStartMonitoring =>
       geoJsonLoaded && _monitoringPermissionState.canStartMonitoring;
   bool get shouldShowPermissionSetupCard =>
-      !_monitoringPermissionState.canStartMonitoring ||
-      !_monitoringPermissionState.notificationGranted;
+      _monitoringPermissionState.hasIncompletePermissions;
 
   /// アプリケーションを初期化します。
   ///

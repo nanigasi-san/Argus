@@ -43,6 +43,8 @@ GitHubの [protect-mainルールセット](https://github.com/nanigasi-san/Argus
 未完了・失敗・キャンセルの場合は完了または再実行を待つ。
 管理者を含めバイパス対象は設定していない。
 `Android Release` とCodecovは必須チェックには含めない。
+また、`Garmin Tests` は `paths` フィルタで対象ファイル変更時のみ起動するため、
+無関係なPRで待機状態にならないよう必須チェックには含めない。
 mainの最新状態への追従を要求するstrict設定は有効にしていない。
 
 必須チェックはリポジトリの設定で管理しており、YAML変更だけでは更新されない。

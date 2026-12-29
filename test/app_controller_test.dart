@@ -1904,6 +1904,296 @@ void main() {
       expect(controller.lastErrorMessage, isNull);
     });
 
+    test(
+        'large invalid GeoJSON validated via isolate surfaces same error without corrupting loaded course',
+        () async {
+      // Self-intersecting bowtie padded beyond 4096 bytes
+      final paddedName = 'X' * 4200;
+      final invalidLargeGeoJson = jsonEncode({
+        'type': 'FeatureCollection',
+        'features': [
+          {
+            'type': 'Feature',
+            'properties': {'name': paddedName},
+            'geometry': {
+              'type': 'Polygon',
+              'coordinates': [
+                [
+                  [0.0, 0.0],
+                  [1.0, 1.0],
+                  [1.0, 0.0],
+                  [0.0, 1.0],
+                  [0.0, 0.0],
+                ]
+              ],
+            },
+          }
+        ],
+      });
+      expect(invalidLargeGeoJson.length, greaterThan(4096));
+
+      final inlineInvalidGeoJson = jsonEncode({
+        'type': 'FeatureCollection',
+        'features': [
+          {
+            'type': 'Feature',
+            'properties': {'name': 'Short'},
+            'geometry': {
+              'type': 'Polygon',
+              'coordinates': [
+                [
+                  [0.0, 0.0],
+                  [1.0, 1.0],
+                  [1.0, 0.0],
+                  [0.0, 1.0],
+                  [0.0, 0.0],
+                ]
+              ],
+            },
+          }
+        ],
+      });
+      expect(inlineInvalidGeoJson.length, lessThan(4096));
+
+      final inlineController = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: FakeLocationService(),
+        fileManager: _CustomGeoJsonFileManager(
+          config: _testConfig(),
+          geoJson: inlineInvalidGeoJson,
+        ),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(inlineController.dispose);
+      await inlineController.initialize();
+      await inlineController.reloadGeoJsonFromPicker();
+
+      final isolateController = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: FakeLocationService(),
+        fileManager: _CustomGeoJsonFileManager(
+          config: _testConfig(),
+          geoJson: invalidLargeGeoJson,
+        ),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      isolateController.debugSeed(geoJson: _squareModel());
+      addTearDown(isolateController.dispose);
+      await isolateController.initialize();
+      await isolateController.reloadGeoJsonFromPicker();
+
+      expect(isolateController.lastErrorMessage, isNotNull);
+      expect(
+        isolateController.lastErrorMessage,
+        inlineController.lastErrorMessage,
+      );
+      // Previously loaded valid course remains intact
+      expect(isolateController.geoJsonLoaded, isTrue);
+    });
+
+    test(
+        'backgrounding while OUTER pauses compass without stopping GPS monitoring or active alarm',
+        () async {
+      final compass = support.FakeCompassService();
+      final alarm = FakeAlarmPlayer();
+      final gps = FakeLocationService();
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: gps,
+        fileManager: FakeFileManager(config: _testConfig()),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: alarm,
+          vibrationPlayer: FakeVibrationPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+        compassService: compass,
+      );
+      addTearDown(() async {
+        await controller.stopMonitoring();
+        controller.dispose();
+      });
+
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      await controller.startMonitoring();
+
+      final base = DateTime.utc(2026, 12, 30);
+      gps.add(LocationFix(
+        latitude: 2.0,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base,
+      ));
+      gps.add(LocationFix(
+        latitude: 2.0,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base.add(const Duration(seconds: 2)),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.snapshot.status, LocationStateStatus.outer);
+      expect(alarm.playCount, 1);
+      final stopsBeforePause = alarm.stopCount;
+      final gpsStopsBeforePause = gps.stopCount;
+
+      compass.add(90.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassAvailable, isTrue);
+
+      // Pause app (screen lock / background): compass stops, monitoring & alarm MUST continue!
+      await controller.handleAppPaused();
+      expect(controller.compassAvailable, isFalse);
+      expect(controller.isMonitoring, isTrue);
+      expect(gps.stopCount, gpsStopsBeforePause);
+      expect(alarm.stopCount, stopsBeforePause);
+
+      // Live background GPS fixes continue updating state & recovery works in background
+      gps.add(LocationFix(
+        latitude: 2.5,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base.add(const Duration(seconds: 4)),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.snapshot.status, LocationStateStatus.outer);
+      expect(alarm.stopCount, stopsBeforePause);
+
+      // Resuming while still OUTER restores compass and reasserts alarm
+      await controller.handleAppResumed();
+      compass.add(180.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassAvailable, isTrue);
+      expect(controller.compassHeadingDeg, 180.0);
+      expect(alarm.playCount, greaterThanOrEqualTo(2));
+
+      // Closing compass stream resets compass state cleanly
+      await compass.dispose();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassAvailable, isFalse);
+      expect(controller.compassHeadingDeg, isNull);
+    });
+
+    test('updateBadge is skipped when status has not changed', () async {
+      final trackingNotifier = _BadgeCountingNotifier();
+      final gps = FakeLocationService();
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: gps,
+        fileManager: FakeFileManager(config: _testConfig()),
+        logger: FakeEventLogger(),
+        notifier: trackingNotifier,
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(() async {
+        await controller.stopMonitoring();
+        controller.dispose();
+      });
+
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      await controller.startMonitoring();
+
+      final base = DateTime.utc(2026, 12, 30);
+      for (var i = 0; i < 4; i++) {
+        gps.add(LocationFix(
+          latitude: 0.5,
+          longitude: 0.5,
+          accuracyMeters: 4,
+          timestamp: base.add(Duration(seconds: i)),
+        ));
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(controller.snapshot.status, LocationStateStatus.inner);
+      expect(trackingNotifier.updateBadgeCalls, [LocationStateStatus.inner]);
+
+      // Transition to outerPending -> outer calls updateBadge only on transitions
+      gps.add(LocationFix(
+        latitude: 2.0,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base.add(const Duration(seconds: 5)),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      gps.add(LocationFix(
+        latitude: 2.0,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base.add(const Duration(seconds: 7)),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      gps.add(LocationFix(
+        latitude: 2.0,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base.add(const Duration(seconds: 8)),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(
+        trackingNotifier.updateBadgeCalls,
+        [
+          LocationStateStatus.inner,
+          LocationStateStatus.outerPending,
+          LocationStateStatus.outer,
+        ],
+      );
+    });
+
+    test(
+        'concurrent QR loads discard superseded load and clean up orphaned temp file',
+        () async {
+      final tempDir =
+          await Directory.systemTemp.createTemp('argus_qr_concurrent');
+      final originalPathProvider = PathProviderPlatform.instance;
+      PathProviderPlatform.instance = _FakePathProviderPlatform(tempDir.path);
+      addTearDown(() async {
+        PathProviderPlatform.instance = originalPathProvider;
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final bundle1 = await encodeGeoJson(const GeoJsonQrEncodeInput(
+        geoJson: _squareGeoJson,
+        sourceFileName: 'first.geojson',
+        scheme: GeoJsonQrScheme.agz1,
+      ));
+      final bundle2 = await encodeGeoJson(const GeoJsonQrEncodeInput(
+        geoJson: _squareGeoJson,
+        sourceFileName: 'second.geojson',
+        scheme: GeoJsonQrScheme.agz1,
+      ));
+
+      final controller = _buildController(
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+
+      // Fire two QR loads concurrently: second must win and only one temp file remains
+      final results = await Future.wait<bool>([
+        controller.reloadGeoJsonFromQr(bundle1.qrTexts.first),
+        controller.reloadGeoJsonFromQr(bundle2.qrTexts.first),
+      ]);
+
+      expect(results, [false, true]);
+      expect(controller.geoJsonFileName, 'second.geojson');
+      final files = tempDir.listSync().whereType<File>().toList();
+      expect(files.length, 1);
+    });
+
     test('cleanupTempGeoJsonFile deletes temporary file', () async {
       final config = _testConfig();
       final stateMachine = StateMachine(config: config);
@@ -2107,6 +2397,23 @@ class _AlwaysFailAlarmPlayer extends FakeAlarmPlayer {
   Future<void> start() async {
     playCount += 1;
     throw StateError('preview failed');
+  }
+}
+
+class _BadgeCountingNotifier extends Notifier {
+  _BadgeCountingNotifier()
+      : super(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+          vibrationPlayer: FakeVibrationPlayer(),
+        );
+
+  final List<LocationStateStatus> updateBadgeCalls = <LocationStateStatus>[];
+
+  @override
+  Future<void> updateBadge(LocationStateStatus status) async {
+    updateBadgeCalls.add(status);
+    await super.updateBadge(status);
   }
 }
 

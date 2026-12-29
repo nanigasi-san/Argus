@@ -1,6 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:argus/io/config.dart';
+import 'package:argus/io/logger.dart';
+import 'package:argus/platform/location_service.dart' show LocationFix;
+import 'package:argus/state_machine/state.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
@@ -488,6 +493,107 @@ void main() {
     expect(controller.savedConfig!.alarmVolume, greaterThan(0.5));
     expect(find.text('設定を反映しました'), findsOneWidget);
   });
+
+  testWidgets(
+      'export logs distinguishes empty dev-off vs dev-on and renders real JSON records',
+      (tester) async {
+    final realLogger = EventLogger();
+    final controller = _RecordingSettingsController(customLogger: realLogger);
+    addTearDown(controller.dispose);
+
+    await _pumpSettings(tester, controller);
+    await _scrollUntilVisible(
+      tester,
+      find.byKey(const Key('exportLogsButton')),
+    );
+
+    // 1. Developer mode OFF + empty logs
+    await tester.tap(find.byKey(const Key('exportLogsButton')));
+    await tester.pumpAndSettle();
+    expect(find.text('開発者モードがオンのときのみログを記録します。'), findsOneWidget);
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+
+    // 2. Developer mode ON + empty logs
+    controller.setDeveloperMode(true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('exportLogsButton')));
+    await tester.pumpAndSettle();
+    expect(find.text('ログはまだ記録されていません。'), findsOneWidget);
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+
+    // 3. Developer mode ON + actual recorded logs rendered in ListView.builder
+    await realLogger.logLocationFix(
+      LocationFix(
+        latitude: 35.1234,
+        longitude: 139.5678,
+        accuracyMeters: 4.5,
+        timestamp: DateTime.utc(2026, 12, 30, 0, 0, 1),
+      ),
+    );
+    await realLogger.logStateChange(
+      StateSnapshot(
+        status: LocationStateStatus.inner,
+        timestamp: DateTime.utc(2026, 12, 30, 0, 0, 2),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('exportLogsButton')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('GPS_FIX'), findsOneWidget);
+    expect(find.textContaining('35.1234'), findsOneWidget);
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('export logs disables button while export is in flight',
+      (tester) async {
+    final delayedLogger = _DelayedExportLogger();
+    final controller =
+        _RecordingSettingsController(customLogger: delayedLogger);
+    addTearDown(controller.dispose);
+
+    await _pumpSettings(tester, controller);
+    await _scrollUntilVisible(
+      tester,
+      find.byKey(const Key('exportLogsButton')),
+    );
+
+    await tester.tap(find.byKey(const Key('exportLogsButton')));
+    await tester.pump();
+    expect(delayedLogger.exportCalls, 1);
+    expect(
+      tester
+          .widget<ElevatedButton>(find.byKey(const Key('exportLogsButton')))
+          .onPressed,
+      isNull,
+    );
+
+    delayedLogger.completer.complete('[{"status":"inner"}]');
+    await tester.pumpAndSettle();
+    expect(find.text('ログ出力 (JSONL)'), findsOneWidget);
+    expect(find.textContaining('inner'), findsOneWidget);
+
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ElevatedButton>(find.byKey(const Key('exportLogsButton')))
+          .onPressed,
+      isNotNull,
+    );
+  });
+}
+
+class _DelayedExportLogger extends EventLogger {
+  final Completer<String> completer = Completer<String>();
+  int exportCalls = 0;
+
+  @override
+  Future<String> exportJsonl() {
+    exportCalls += 1;
+    return completer.future;
+  }
 }
 
 class _RecordingSettingsController extends AppController {
@@ -497,6 +603,7 @@ class _RecordingSettingsController extends AppController {
     this.alarmPreviewStartResult = true,
     this.reportPreviewPlaying,
     this.reportCanPreview,
+    EventLogger? customLogger,
     this.permissionState = const MonitoringPermissionState(
       notificationStatus: PermissionStatus.granted,
       locationWhenInUseStatus: PermissionStatus.granted,
@@ -507,7 +614,7 @@ class _RecordingSettingsController extends AppController {
           stateMachine: StateMachine(config: createTestConfig()),
           locationService: FakeLocationService(),
           fileManager: FakeFileManager(config: createTestConfig()),
-          logger: FakeEventLogger(),
+          logger: customLogger ?? FakeEventLogger(),
           notifier: Notifier(
             notificationsClient: FakeLocalNotificationsClient(),
             alarmPlayer: FakeAlarmPlayer(),

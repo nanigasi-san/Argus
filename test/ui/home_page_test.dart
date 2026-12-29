@@ -1439,6 +1439,106 @@ void main() {
       expect(rect.bottom, lessThanOrEqualTo(844));
     }
   });
+
+  testWidgets(
+      'normal warning-free course hides validation chip, fits small phones, and survives tiny split-screen sizes',
+      (tester) async {
+    // 1. iPhone SE (375x667) fits waitStart without scrolling and shows no warning chip
+    tester.view.physicalSize = const Size(375, 667);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // Realistic ~500m x ~500m course (edges > 1m and < 50km, area > 100m^2 -> 0 warnings)
+    const normalCourseGeoJson = '''
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[139.0, 35.0], [139.005, 35.0], [139.005, 35.005], [139.0, 35.005], [139.0, 35.0]]]
+      }
+    }
+  ]
+}
+''';
+    final config = createTestConfig();
+    final controller = AppController(
+      stateMachine: StateMachine(config: config),
+      locationService: FakeLocationService(),
+      fileManager: _CustomGeoJsonFileManager(
+        config: config,
+        geoJsonText: normalCourseGeoJson,
+      ),
+      logger: FakeEventLogger(),
+      notifier: Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: FakeAlarmPlayer(),
+        vibrationPlayer: FakeVibrationPlayer(),
+      ),
+    );
+    controller.debugSeed(
+      config: config,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: true,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await controller.reloadGeoJsonFromPicker();
+    await _pumpHome(tester, controller);
+
+    expect(find.byKey(const Key('validation-summary-trigger')), findsNothing);
+    expect(
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position
+          .maxScrollExtent,
+      0,
+    );
+    expect(
+      tester.getRect(find.text('公式サイト')).bottom,
+      lessThanOrEqualTo(667),
+    );
+
+    // 2. Tiny split-screen / floating window (<200dp wide) does not throw clamp ArgumentError
+    tester.view.physicalSize = const Size(180, 320);
+    await _pumpHome(tester, controller);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'iOS permission card opens app settings when location services are disabled',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator();
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: false,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await _pumpHome(tester, controller, platform: TargetPlatform.iOS);
+    expect(find.byKey(const Key('permission-item-location-services')),
+        findsOneWidget);
+
+    await tester
+        .tap(find.byKey(const Key('permission-item-location-services')));
+    await tester.pumpAndSettle();
+
+    expect(coordinator.openSettingsCount, 1);
+    expect(coordinator.openLocationSettingsCount, 0);
+  });
 }
 
 class _CustomGeoJsonFileManager extends FakeFileManager {
