@@ -939,31 +939,38 @@ class _CreditFooter extends StatelessWidget {
           style: footerStyle,
         ),
         const SizedBox(height: 4),
-        InkWell(
-          key: const Key('officialSiteLink'),
-          onTap: () => _openOfficialSite(context),
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Text(
-              '公式サイト: $officialSiteUrl',
-              textAlign: TextAlign.center,
-              style: linkStyle,
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          runSpacing: 2,
+          children: [
+            InkWell(
+              key: const Key('officialSiteLink'),
+              onTap: () => _openOfficialSite(context),
+              borderRadius: BorderRadius.circular(4),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Text(
+                  '公式サイト',
+                  style: linkStyle,
+                ),
+              ),
             ),
-          ),
-        ),
-        const SizedBox(height: 2),
-        InkWell(
-          onTap: () => _openContact(context),
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Text(
-              'お問い合わせ: $contactEmail',
-              textAlign: TextAlign.center,
-              style: linkStyle,
+            Text('/', style: footerStyle),
+            InkWell(
+              key: const Key('contactEmailLink'),
+              onTap: () => _openContact(context),
+              borderRadius: BorderRadius.circular(4),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Text(
+                  'お問い合わせ(メール)',
+                  style: linkStyle,
+                ),
+              ),
             ),
-          ),
+          ],
         ),
       ],
     );

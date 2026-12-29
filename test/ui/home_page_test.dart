@@ -269,14 +269,10 @@ void main() {
     expect(find.text('QRコードを\n読み込む'), findsOneWidget);
     expect(find.text('Created by Kaito YAMADA'), findsOneWidget);
     expect(find.text('Special thanks for K.M, R.M'), findsOneWidget);
-    expect(
-      find.text('公式サイト: https://argus-lp.vercel.app/'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('お問い合わせ: yamada.orien@gmail.com'),
-      findsOneWidget,
-    );
+    expect(find.text('公式サイト'), findsOneWidget);
+    expect(find.text('お問い合わせ(メール)'), findsOneWidget);
+    expect(find.textContaining('https://argus-lp.vercel.app/'), findsNothing);
+    expect(find.textContaining('yamada.orien@gmail.com'), findsNothing);
     expect(find.text('Start monitoring'), findsNothing);
     expect(find.text('長押しでレース終了'), findsNothing);
   });
@@ -506,9 +502,9 @@ void main() {
     final controller = buildTestController(hasGeoJson: true);
 
     await _pumpHome(tester, controller);
-    await tester.ensureVisible(find.text('お問い合わせ: yamada.orien@gmail.com'));
+    await tester.ensureVisible(find.text('お問い合わせ(メール)'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('お問い合わせ: yamada.orien@gmail.com'));
+    await tester.tap(find.text('お問い合わせ(メール)'));
     await tester.pumpAndSettle();
 
     expect(find.text('メールアプリを開けませんでした。'), findsOneWidget);
@@ -1354,8 +1350,8 @@ void main() {
     for (final label in [
       'ファイルを\n読み込む',
       'Created by Kaito YAMADA',
-      '公式サイト: https://argus-lp.vercel.app/',
-      'お問い合わせ: yamada.orien@gmail.com',
+      '公式サイト',
+      'お問い合わせ(メール)',
     ]) {
       final bounds = tester.getRect(find.text(label));
       expect(bounds.top, greaterThan(0));
@@ -1403,8 +1399,8 @@ void main() {
       'スタート待機',
       'ファイルを\n読み込む',
       'Created by Kaito YAMADA',
-      '公式サイト: https://argus-lp.vercel.app/',
-      'お問い合わせ: yamada.orien@gmail.com',
+      '公式サイト',
+      'お問い合わせ(メール)',
     ]) {
       final rect = tester.getRect(find.text(label));
       expect(rect.top, greaterThan(0));
@@ -1435,8 +1431,8 @@ void main() {
       '長押しでレース終了',
       '1分間音を停止する',
       'Created by Kaito YAMADA',
-      '公式サイト: https://argus-lp.vercel.app/',
-      'お問い合わせ: yamada.orien@gmail.com',
+      '公式サイト',
+      'お問い合わせ(メール)',
     ]) {
       final rect = tester.getRect(find.text(label));
       expect(rect.top, greaterThan(0));
