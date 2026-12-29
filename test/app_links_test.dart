@@ -84,4 +84,32 @@ void main() {
       isTrue,
     );
   });
+
+  test('openGarminConnectIqStore launches Connect IQ Store URL', () async {
+    final calls = await mockUrlLauncher(launchResult: true);
+
+    final launched = await openGarminConnectIqStore();
+
+    expect(launched, isTrue);
+    expect(
+      calls.any((call) =>
+          call.method.toLowerCase().contains('launch') &&
+          call.arguments.toString().contains(garminConnectIqStoreUrl)),
+      isTrue,
+    );
+  });
+
+  test('openGarminUsageGuide launches LP Garmin guide URL', () async {
+    final calls = await mockUrlLauncher(launchResult: true);
+
+    final launched = await openGarminUsageGuide();
+
+    expect(launched, isTrue);
+    expect(
+      calls.any((call) =>
+          call.method.toLowerCase().contains('launch') &&
+          call.arguments.toString().contains(garminUsageGuideUrl)),
+      isTrue,
+    );
+  });
 }

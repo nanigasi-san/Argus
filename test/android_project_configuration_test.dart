@@ -104,5 +104,44 @@ void main() {
       expect(lockfile, isNot(contains('vibration_platform_interface')));
       expect(lockfile, isNot(contains('name: vibration')));
     });
+
+    test('uses an ARGUS launch logo for pre-31 and Android 12+ splash screens',
+        () {
+      final launchBg =
+          File('android/app/src/main/res/drawable/launch_background.xml')
+              .readAsStringSync();
+      final launchBgV21 =
+          File('android/app/src/main/res/drawable-v21/launch_background.xml')
+              .readAsStringSync();
+      final stylesV31 =
+          File('android/app/src/main/res/values-v31/styles.xml')
+              .readAsStringSync();
+      final stylesNightV31 =
+          File('android/app/src/main/res/values-night-v31/styles.xml')
+              .readAsStringSync();
+
+      expect(launchBg, contains('@drawable/launch_logo'));
+      expect(launchBgV21, contains('@drawable/launch_logo'));
+      expect(stylesV31, contains('@drawable/launch_logo_v31'));
+      expect(stylesNightV31, contains('@drawable/launch_logo_v31'));
+
+      for (final density in const [
+        'drawable-mdpi',
+        'drawable-hdpi',
+        'drawable-xhdpi',
+        'drawable-xxhdpi',
+        'drawable-xxxhdpi',
+      ]) {
+        final logo = File('android/app/src/main/res/$density/launch_logo.png');
+        expect(logo.existsSync(), isTrue, reason: 'Missing $density logo');
+        expect(logo.lengthSync(), greaterThan(1000));
+      }
+
+      final v31Logo = File(
+        'android/app/src/main/res/drawable-xxhdpi/launch_logo_v31.png',
+      );
+      expect(v31Logo.existsSync(), isTrue);
+      expect(v31Logo.lengthSync(), greaterThan(1000));
+    });
   });
 }

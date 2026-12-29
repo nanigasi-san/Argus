@@ -55,7 +55,7 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
                             letterSpacing: 1.5,
                           ),
                         ),
-                        const SizedBox(height: 54),
+                        const SizedBox(height: 32),
                         Text(
                           'どちらで利用しますか？',
                           textAlign: TextAlign.center,
@@ -91,7 +91,7 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
                           selected: _selectedMode == _UsageMode.garmin,
                           icon: Icons.watch_outlined,
                           title: 'GARMINだけで利用\n（試験機能）',
-                          description: 'スマホからGARMINへ\n境界データを送信します。',
+                          description: '時計用ARGUS Data Fieldを導入し、\nスマホから境界データを送信します。',
                           onTap: () => setState(
                             () => _selectedMode = _UsageMode.garmin,
                           ),
