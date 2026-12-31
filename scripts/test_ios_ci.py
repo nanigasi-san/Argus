@@ -219,14 +219,12 @@ class NativeTests(unittest.TestCase):
                         )
         return commands, events
 
-    def test_unified_run_builds_once_in_parallel_with_boot_and_runs_all_tests(self):
+    def test_unified_run_builds_once_then_boots_and_runs_all_tests(self):
         commands, events = self.run_native(include_e2e=True)
-        self.assertIn("boot", events)
         self.assertEqual(
-            [e for e in events if e != "boot"],
-            ["--config-only", "build-for-testing", "test-without-building", "summary"],
+            events,
+            ["--config-only", "build-for-testing", "boot", "test-without-building", "summary"],
         )
-        self.assertLess(events.index("boot"), events.index("test-without-building"))
         self.assertIn("--config-only", commands[0])
         self.assertIn("--dart-define=ARGUS_IOS_SIMULATOR=true", commands[0])
         self.assertEqual(commands[1][:2], ["xcodebuild", "build-for-testing"])

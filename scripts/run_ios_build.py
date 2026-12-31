@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Build iOS app once in parallel with Simulator boot, then run XCTest + Flutter E2E."""
+"""Build iOS app once, boot the Simulator, then run XCTest + Flutter E2E."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -89,23 +87,20 @@ def run_build(*, include_e2e=True, device=None, boot_simulator=True):
     if include_e2e:
         flutter_cmd.append("--dart-define=ARGUS_IOS_SIMULATOR=true")
 
-    # Boot the Simulator in parallel with the Xcode build so cold CI runners
-    # overlap device startup with compilation and let installd settle.
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        boot_future = executor.submit(ios_simulator.boot, device, REPORT) if boot_simulator else None
-        try:
-            subprocess.run(flutter_cmd, check=True)
-            # Target one simulator architecture; generic builds can fail Flutter's
-            # framework verification with Xcode 27 even when both slices are present.
-            subprocess.run(
-                ["xcodebuild", "build-for-testing", *arguments,
-                 "-destination", f"platform=iOS Simulator,id={device}"],
-                check=True,
-            )
-            build_seconds = time.monotonic() - started
-        finally:
-            if boot_future is not None:
-                boot_future.result()
+    # Finish compilation before booting the Simulator: on 3-core macOS CI
+    # runners, parallel Xcode builds can starve CoreSimulator's Data Migration
+    # (locationd.migrator) past its boot timeout.
+    subprocess.run(flutter_cmd, check=True)
+    # Target one simulator architecture; generic builds can fail Flutter's
+    # framework verification with Xcode 27 even when both slices are present.
+    subprocess.run(
+        ["xcodebuild", "build-for-testing", *arguments,
+         "-destination", f"platform=iOS Simulator,id={device}"],
+        check=True,
+    )
+    build_seconds = time.monotonic() - started
+    if boot_simulator:
+        ios_simulator.boot(device, REPORT)
 
     build_and_boot_seconds = time.monotonic() - started
     xcresult = REPORT / "Tests.xcresult"
