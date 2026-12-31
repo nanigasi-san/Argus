@@ -482,8 +482,8 @@ void main() {
     await _pumpSettings(tester, controller);
     await _enterFieldText(tester, const Key('innerBufferField'), '');
     await _enterFieldText(tester, const Key('pollingIntervalField'), '');
-    await _scrollUntilVisible(tester, find.byType(Slider));
-    await tester.drag(find.byType(Slider), const Offset(100, 0));
+    await _scrollUntilVisible(tester, find.byKey(const Key('alarmVolumeSlider')));
+    await tester.drag(find.byKey(const Key('alarmVolumeSlider')), const Offset(100, 0));
     await tester.pump();
     await _invokeSaveButton(tester);
 
@@ -582,6 +582,28 @@ void main() {
           .onPressed,
       isNotNull,
     );
+  });
+
+  testWidgets('updates and saves mute duration in 10-second steps',
+      (tester) async {
+    final controller = _RecordingSettingsController();
+    await _pumpSettings(tester, controller);
+
+    final sliderFinder = find.byKey(const Key('alarmSnoozeSecondsSlider'));
+    await _scrollUntilVisible(tester, sliderFinder);
+
+    final slider = tester.widget<Slider>(sliderFinder);
+    expect(slider.min, 10);
+    expect(slider.max, 60);
+    expect(slider.divisions, 5);
+    expect(slider.value, 60);
+
+    slider.onChanged?.call(20);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('ミュート時間: 20秒'), findsOneWidget);
+
+    await _invokeSaveButton(tester);
+    expect(controller.savedConfig?.alarmSnoozeSeconds, 20);
   });
 }
 

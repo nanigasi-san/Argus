@@ -1,5 +1,6 @@
 #if canImport(AlarmKit)
 import AlarmKit
+import AppIntents
 import SwiftUI
 #endif
 import AVFoundation
@@ -82,10 +83,15 @@ import UserNotifications
         result(false)
       }
     case "scheduleSnooze":
+      let arguments = call.arguments as? [String: Any]
+      let durationSeconds = max(
+        10,
+        min(60, (arguments?["durationSeconds"] as? NSNumber)?.intValue ?? 60)
+      )
       let id = snooze.begin()
       Task { @MainActor in
         do {
-          result(try await snooze.schedule(id))
+          result(try await snooze.schedule(id, durationSeconds: durationSeconds))
         } catch {
           result(FlutterError(code: "snooze_failed", message: error.localizedDescription, details: nil))
         }
@@ -337,6 +343,19 @@ private enum IOSAlarmError: LocalizedError {
 #if canImport(AlarmKit)
 @available(iOS 26, *)
 private struct SnoozeMetadata: AlarmMetadata {}
+
+@available(iOS 26, *)
+struct OpenArgusFromAlarmIntent: LiveActivityIntent {
+  static var title: LocalizedStringResource { "ARGUSを開く" }
+  static var isDiscoverable: Bool { false }
+  static var supportedModes: IntentModes { .foreground(.immediate) }
+
+  init() {}
+
+  func perform() async throws -> some IntentResult {
+    .result()
+  }
+}
 #endif
 
 @MainActor
@@ -354,9 +373,10 @@ private final class SnoozeReminder {
     return id
   }
 
-  func schedule(_ id: UUID) async throws -> String {
+  func schedule(_ id: UUID, durationSeconds: Int) async throws -> String {
     guard pendingID == id else { throw CancellationError() }
-    let deadline = Date().addingTimeInterval(60)
+    let clampedSeconds = max(10, min(60, durationSeconds))
+    let deadline = Date().addingTimeInterval(TimeInterval(clampedSeconds))
     #if canImport(AlarmKit)
     if #available(iOS 26, *), AlarmManager.shared.authorizationState == .authorized {
       do {
@@ -373,8 +393,13 @@ private final class SnoozeReminder {
           presentation: AlarmPresentation(alert: alert), metadata: SnoozeMetadata(), tintColor: .red
         )
         _ = try await AlarmManager.shared.schedule(
-          id: id, configuration: .alarm(schedule: .fixed(deadline), attributes: attributes,
-                                        sound: .named("alarm.caf"))
+          id: id,
+          configuration: .alarm(
+            schedule: .fixed(deadline),
+            attributes: attributes,
+            stopIntent: OpenArgusFromAlarmIntent(),
+            sound: .named("alarm.caf")
+          )
         )
         // Recovery or race termination can occur while the system schedules the alarm.
         if pendingID != id { remove(id) }
@@ -386,8 +411,9 @@ private final class SnoozeReminder {
     #endif
     guard pendingID == id else { throw CancellationError() }
     let content = UNMutableNotificationContent()
+    let durationLabel = clampedSeconds == 60 ? "1分間" : "\(clampedSeconds)秒間"
     content.title = "ARGUS警告"
-    content.body = "1分間の停止が終了しました。競技エリアを確認してください。"
+    content.body = "\(durationLabel)の停止が終了しました。競技エリアを確認してください。"
     content.sound = UNNotificationSound(named: UNNotificationSoundName("alarm.caf"))
     content.interruptionLevel = .timeSensitive
     let trigger = UNTimeIntervalNotificationTrigger(

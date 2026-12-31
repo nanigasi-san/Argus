@@ -37,6 +37,7 @@ void main() {
       'gps_accuracy_bad_m': 33.3,
       'sample_interval_s': <String, int>{'fast': 2, 'slow': 5},
       'alarm_volume': 0.8,
+      'alarm_snooze_seconds': AppConfig.defaultAlarmSnoozeSeconds,
     });
   });
 
@@ -50,6 +51,7 @@ void main() {
     });
 
     expect(config.alarmVolume, 1.0);
+    expect(config.alarmSnoozeSeconds, AppConfig.defaultAlarmSnoozeSeconds);
   });
 
   test('fromJson clamps unsafe values to practical ranges', () {
@@ -60,6 +62,7 @@ void main() {
       'gps_accuracy_bad_m': 1000,
       'sample_interval_s': <String, dynamic>{'fast': 0},
       'alarm_volume': 9,
+      'alarm_snooze_seconds': 5,
     });
 
     expect(config.innerBufferM, AppConfig.minInnerBufferM);
@@ -68,6 +71,22 @@ void main() {
     expect(config.gpsAccuracyBadMeters, AppConfig.maxGpsAccuracyBadMeters);
     expect(config.sampleIntervalS['fast'], AppConfig.minSampleIntervalS);
     expect(config.alarmVolume, AppConfig.maxAlarmVolume);
+    expect(config.alarmSnoozeSeconds, AppConfig.minAlarmSnoozeSeconds);
+  });
+
+  test('alarmSnoozeSeconds snaps to 10-second steps within 10..60', () {
+    expect(
+      AppConfig.fromJson(const {'alarm_snooze_seconds': 24}).alarmSnoozeSeconds,
+      20,
+    );
+    expect(
+      AppConfig.fromJson(const {'alarm_snooze_seconds': 26}).alarmSnoozeSeconds,
+      30,
+    );
+    expect(
+      AppConfig.fromJson(const {'alarm_snooze_seconds': 90}).alarmSnoozeSeconds,
+      60,
+    );
   });
 
   test('zero-metre boundary buffer is valid and the fallback default', () {

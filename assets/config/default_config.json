@@ -4,5 +4,6 @@
   "leave_confirm_seconds": 10,
   "gps_accuracy_bad_m": 40,
   "sample_interval_s": {"slow": 15, "normal": 8, "fast": 3},
-  "alarm_volume": 1.0
+  "alarm_volume": 1.0,
+  "alarm_snooze_seconds": 60
 }

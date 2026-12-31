@@ -185,6 +185,7 @@ class RecordingSnoozeReminderClient implements SnoozeReminderClient {
   final bool throwOnSchedule;
   final void Function(String method)? onCall;
   final List<String> calls = <String>[];
+  final List<int> scheduledDurations = <int>[];
 
   @override
   Future<bool> supportsAlarmKit() async {
@@ -204,8 +205,9 @@ class RecordingSnoozeReminderClient implements SnoozeReminderClient {
   }
 
   @override
-  Future<String?> scheduleSnooze() async {
+  Future<String?> scheduleSnooze({int durationSeconds = 60}) async {
     calls.add('scheduleSnooze');
+    scheduledDurations.add(durationSeconds);
     onCall?.call('scheduleSnooze');
     if (throwOnSchedule) {
       throw StateError('scheduleSnooze failed');

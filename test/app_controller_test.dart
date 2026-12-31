@@ -1117,6 +1117,55 @@ void main() {
       expect(events, ['cancelSnooze', 'start']);
     });
 
+    testWidgets('uses configured alarmSnoozeSeconds for timer and AlarmKit',
+        (tester) async {
+      final snoozeClient = support.RecordingSnoozeReminderClient(
+        scheduleMethod: 'AlarmKit',
+      );
+      final alarm = FakeAlarmPlayer();
+      final notifier = Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: alarm,
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+      final config = AppConfig(
+        innerBufferM: 5,
+        leaveConfirmSamples: 1,
+        leaveConfirmSeconds: 1,
+        gpsAccuracyBadMeters: 50,
+        sampleIntervalS: const {'fast': 1},
+        alarmVolume: 1.0,
+        alarmSnoozeSeconds: 20,
+      );
+      final controller = support.buildTestController(
+        hasGeoJson: true,
+        config: config,
+        notifier: notifier,
+        snoozeReminderClient: snoozeClient,
+        isIOS: true,
+        snapshot: StateSnapshot(
+          status: LocationStateStatus.outer,
+          timestamp: DateTime.utc(2024),
+          geoJsonLoaded: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await notifier.notifyOuter();
+      await controller.snoozeAlarmForOneMinute();
+
+      expect(snoozeClient.scheduledDurations, [20]);
+      expect(controller.isAlarmSnoozed, isTrue);
+
+      await tester.pump(const Duration(seconds: 19));
+      expect(controller.isAlarmSnoozed, isTrue);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(controller.isAlarmSnoozed, isFalse);
+      expect(alarm.playCount, 2);
+    });
+
     testWidgets('snooze does not resume after returning to safe zone',
         (tester) async {
       final config = _testConfig();

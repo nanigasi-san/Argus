@@ -114,6 +114,8 @@ void main() {
       expect(appDelegate, contains('case "startVibration"'));
       expect(appDelegate, contains('case "stopVibration"'));
       expect(appDelegate, contains('#if canImport(AlarmKit)'));
+      expect(appDelegate, contains('OpenArgusFromAlarmIntent'));
+      expect(appDelegate, contains('stopIntent: OpenArgusFromAlarmIntent()'));
       expect(appDelegate, contains('case "supportsAlarmKit"'));
       expect(appDelegate, contains('case "prepareSnooze"'));
       expect(appDelegate, contains('case "scheduleSnooze"'));

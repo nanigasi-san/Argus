@@ -292,6 +292,7 @@ class _HomeScrollableContentState extends State<_HomeScrollableContent>
                               const SizedBox(height: 10),
                               _AlarmSnoozeAction(
                                 isSnoozed: controller.isAlarmSnoozed,
+                                snoozeSeconds: controller.alarmSnoozeSeconds,
                                 onPressed: controller.canSnoozeAlarm
                                     ? controller.snoozeAlarmForOneMinute
                                     : null,
@@ -1452,20 +1453,24 @@ class _LargeStatusDisplay extends StatelessWidget {
 class _AlarmSnoozeAction extends StatelessWidget {
   const _AlarmSnoozeAction({
     required this.isSnoozed,
+    required this.snoozeSeconds,
     required this.onPressed,
   });
 
   final bool isSnoozed;
+  final int snoozeSeconds;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final durationLabel =
+        snoozeSeconds == 60 ? '1分間' : '$snoozeSeconds秒間';
     return SizedBox(
       width: double.infinity,
       child: FilledButton.icon(
         onPressed: onPressed,
         icon: Icon(isSnoozed ? Icons.volume_off : Icons.snooze),
-        label: Text(isSnoozed ? '1分間ミュート中' : '1分間音を停止する'),
+        label: Text(isSnoozed ? '$durationLabelミュート中' : '$durationLabel音を停止する'),
       ),
     );
   }

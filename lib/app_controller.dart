@@ -197,6 +197,8 @@ class AppController extends ChangeNotifier {
   bool get developerMode => _developerMode;
   bool get navigationEnabled => _navigationEnabled;
   bool get isAlarmSnoozed => _isAlarmSnoozed;
+  int get alarmSnoozeSeconds =>
+      _config?.alarmSnoozeSeconds ?? AppConfig.defaultAlarmSnoozeSeconds;
   bool get canSnoozeAlarm =>
       _snapshot.status == LocationStateStatus.outer && !_isAlarmSnoozed;
   bool get isAlarmPreviewPlaying => notifier.isAlarmPreviewPlaying;
@@ -602,6 +604,7 @@ class AppController extends ChangeNotifier {
         gpsAccuracyBadMeters: currentConfig.gpsAccuracyBadMeters,
         sampleIntervalS: Map<String, int>.from(currentConfig.sampleIntervalS),
         alarmVolume: alarmVolume,
+        alarmSnoozeSeconds: currentConfig.alarmSnoozeSeconds,
       ),
     );
   }
@@ -1097,10 +1100,15 @@ class AppController extends ChangeNotifier {
 
     final generation = ++_snoozeGeneration;
     _isAlarmSnoozed = true;
-    final deadline = DateTime.now().add(const Duration(minutes: 1));
+    final durationSeconds = alarmSnoozeSeconds;
+    final durationLabel =
+        durationSeconds == 60 ? '1分間' : '$durationSeconds秒間';
+    final deadline = DateTime.now().add(Duration(seconds: durationSeconds));
     try {
       if (_isIOS) {
-        final method = await snoozeReminderClient.scheduleSnooze();
+        final method = await snoozeReminderClient.scheduleSnooze(
+          durationSeconds: durationSeconds,
+        );
         if (generation != _snoozeGeneration) return;
         _usesSystemAlarm = method == 'AlarmKit';
         _logInfo('ALERT', 'Snooze scheduled via $method for $deadline');
@@ -1113,14 +1121,17 @@ class AppController extends ChangeNotifier {
       if (generation != _snoozeGeneration) return;
       _clearAlarmSnooze();
       _logWarning('ALERT', 'Snooze failed: $error');
-      _lastErrorMessage = '1分間停止できませんでした。警告を続けます。';
+      _lastErrorMessage = '$durationLabel停止できませんでした。警告を続けます。';
       notifyListeners();
       await notifier.resumeAlarm();
       return;
     }
     if (generation != _snoozeGeneration) return;
     _snoozeDeadline = deadline;
-    _logInfo('ALERT', 'Alarm snoozed for 1 minute.${_buildNavHint(_snapshot)}');
+    _logInfo(
+      'ALERT',
+      'Alarm snoozed for $durationSeconds seconds.${_buildNavHint(_snapshot)}',
+    );
     _alarmSnoozeTimer = Timer(deadline.difference(DateTime.now()), () {
       unawaited(_resumeAlarmAfterSnooze());
     });

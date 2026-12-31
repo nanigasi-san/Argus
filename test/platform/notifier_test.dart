@@ -799,7 +799,7 @@ void main() {
       const client = MethodChannelAlarmClient();
       expect(await client.supportsAlarmKit(), isTrue);
       expect(await client.prepareSnooze(), isTrue);
-      expect(await client.scheduleSnooze(), 'AlarmKit');
+      expect(await client.scheduleSnooze(durationSeconds: 20), 'AlarmKit');
       await client.cancelSnooze();
 
       expect(calls.map((call) => call.method), [
@@ -808,6 +808,7 @@ void main() {
         'scheduleSnooze',
         'cancelSnooze',
       ]);
+      expect(calls[2].arguments, {'durationSeconds': 20});
     });
 
     test('AlarmVolumeState validates MethodChannel maps', () {

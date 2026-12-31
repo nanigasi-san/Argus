@@ -496,7 +496,7 @@ abstract class AlarmVolumeClient {
 abstract class SnoozeReminderClient {
   Future<bool> supportsAlarmKit();
   Future<bool> prepareSnooze();
-  Future<String?> scheduleSnooze();
+  Future<String?> scheduleSnooze({int durationSeconds = 60});
   Future<void> cancelSnooze();
 }
 
@@ -550,8 +550,13 @@ class MethodChannelAlarmClient
   }
 
   @override
-  Future<String?> scheduleSnooze() {
-    return _channel.invokeMethod<String>('scheduleSnooze');
+  Future<String?> scheduleSnooze({int durationSeconds = 60}) {
+    return _channel.invokeMethod<String>(
+      'scheduleSnooze',
+      <String, Object?>{
+        'durationSeconds': durationSeconds,
+      },
+    );
   }
 
   @override

@@ -1232,6 +1232,39 @@ void main() {
     expect(locationService.hasStarted, isTrue);
   });
 
+  testWidgets('snooze button reflects custom mute duration label',
+      (tester) async {
+    final config = AppConfig(
+      innerBufferM: 5,
+      leaveConfirmSamples: 1,
+      leaveConfirmSeconds: 1,
+      gpsAccuracyBadMeters: 50,
+      sampleIntervalS: const {'fast': 1},
+      alarmVolume: 1.0,
+      alarmSnoozeSeconds: 20,
+    );
+    final controller = buildTestController(
+      hasGeoJson: true,
+      config: config,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.outer,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+
+    await _pumpHome(tester, controller);
+    expect(find.text('20秒間音を停止する'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('20秒間音を停止する'));
+    await tester.tap(find.text('20秒間音を停止する'));
+    await tester.pump();
+
+    expect(find.text('20秒間ミュート中'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump();
+  });
+
   testWidgets('sound settings failure shows snackbar', (tester) async {
     final alarmVolumeClient = RecordingAlarmVolumeClient(
       states: const [

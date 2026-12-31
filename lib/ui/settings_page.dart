@@ -26,6 +26,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _leaveConfirmSamplesController;
   late final TextEditingController _leaveConfirmSecondsController;
   double _alarmVolume = AppConfig.defaultAlarmVolume;
+  int _alarmSnoozeSeconds = AppConfig.defaultAlarmSnoozeSeconds;
   bool _isSaving = false;
   bool _isExportingLogs = false;
   bool _fieldsInitialized = false;
@@ -69,6 +70,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _leaveConfirmSecondsController.text =
         config.leaveConfirmSeconds.toString();
     _alarmVolume = config.alarmVolume;
+    _alarmSnoozeSeconds = config.alarmSnoozeSeconds;
   }
 
   Future<void> _openPrivacyPolicy() async {
@@ -236,6 +238,7 @@ class _SettingsPageState extends State<SettingsPage> {
           'fast': pollingInterval,
         },
         alarmVolume: _alarmVolume,
+        alarmSnoozeSeconds: _alarmSnoozeSeconds,
       ).normalized();
 
       await controller.updateConfig(newConfig);
@@ -489,6 +492,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                           const SizedBox(height: 8),
                           Slider(
+                            key: const Key('alarmVolumeSlider'),
                             value: _alarmVolume,
                             min: 0.0,
                             max: 1.0,
@@ -532,6 +536,36 @@ class _SettingsPageState extends State<SettingsPage> {
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ],
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'ミュート時間',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          Slider(
+                            key: const Key('alarmSnoozeSecondsSlider'),
+                            value: _alarmSnoozeSeconds.toDouble(),
+                            min: AppConfig.minAlarmSnoozeSeconds.toDouble(),
+                            max: AppConfig.maxAlarmSnoozeSeconds.toDouble(),
+                            divisions: (AppConfig.maxAlarmSnoozeSeconds -
+                                    AppConfig.minAlarmSnoozeSeconds) ~/
+                                AppConfig.alarmSnoozeStepSeconds,
+                            label: '$_alarmSnoozeSeconds秒',
+                            onChanged: (value) {
+                              setState(() {
+                                _alarmSnoozeSeconds = value.round();
+                              });
+                            },
+                          ),
+                          Text(
+                            'ミュート時間: $_alarmSnoozeSeconds秒 (デフォルト: ${AppConfig.defaultAlarmSnoozeSeconds}秒 / 10秒刻み)',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                         ],
                       ),
                       const SizedBox(height: 24),
