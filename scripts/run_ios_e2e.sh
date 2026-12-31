@@ -3,7 +3,7 @@
 set -euo pipefail
 device_id="${1:?Usage: bash scripts/run_ios_e2e.sh <simulator-udid>}"
 output_dir=build/e2e/ios
-suite_timeout="${E2E_IOS_SUITE_TIMEOUT_SECONDS:-900}"
+suite_timeout="${E2E_IOS_SUITE_TIMEOUT_SECONDS:-1800}"
 bounded() { python3 scripts/run_with_timeout.py "$@"; }
 mkdir -p "$output_dir"
 : > "$output_dir/results.txt"

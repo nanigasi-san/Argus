@@ -70,7 +70,7 @@ def wait_for_vm_service(device, executable, pid, started, report, timeout=120):
     raise TimeoutError(f"No saved VM Service URI for PID {pid} within {timeout}s")
 
 
-def install_app(device, app, timeout=240, attempts=2):
+def install_app(device, app, timeout=90, attempts=3):
     for attempt in range(1, attempts + 1):
         try:
             subprocess.run(["xcrun", "simctl", "install", device, str(app)],
