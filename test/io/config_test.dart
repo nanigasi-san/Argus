@@ -49,7 +49,7 @@ void main() {
       'sample_interval_s': <String, dynamic>{'fast': 3},
     });
 
-    expect(config.alarmVolume, 0.5);
+    expect(config.alarmVolume, 1.0);
   });
 
   test('fromJson clamps unsafe values to practical ranges', () {

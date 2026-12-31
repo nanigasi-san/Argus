@@ -73,7 +73,8 @@ void main() {
 
       expect(launchScreen, isNot(contains('imageView')));
       expect(mainDart, contains('LaunchSplashOverlay'));
-      expect(mainDart, contains('launchSplashDuration: const Duration(seconds: 3)'));
+      expect(mainDart,
+          contains('launchSplashDuration: const Duration(seconds: 3)'));
     });
 
     test('bundles the app privacy manifest in Runner resources', () {
@@ -112,7 +113,8 @@ void main() {
       expect(appDelegate, contains('case "startVibration"'));
       expect(appDelegate, contains('case "stopVibration"'));
       expect(appDelegate, contains('case "getAlarmVolumeState"'));
-      expect(appDelegate, contains('"supported": false'));
+      expect(appDelegate,
+          contains('AVAudioSession.sharedInstance().outputVolume'));
       expect(appDelegate, contains('case "openSoundSettings"'));
       expect(appDelegate, contains('UIApplication.openSettingsURLString'));
       expect(

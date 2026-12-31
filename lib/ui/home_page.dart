@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -255,8 +256,7 @@ class _HomeScrollableContentState extends State<_HomeScrollableContent>
                                     LocationStateStatus.waitStart
                                 ? () {
                                     if (controller.canStartMonitoring) {
-                                      unawaited(
-                                          _startMonitoringAfterAlarmCheck(
+                                      unawaited(_startMonitoringAfterAlarmCheck(
                                         context,
                                         controller,
                                       ));
@@ -342,6 +342,25 @@ Future<void> _startMonitoringAfterAlarmCheck(
     return;
   }
 
+  if (defaultTargetPlatform == TargetPlatform.iOS) {
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('メディア音量が低くなっています'),
+        content: const Text('警告音が聞こえにくい場合があります。コントロールセンターで音量を上げてください。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('戻る')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('監視を開始')),
+        ],
+      ),
+    );
+    if (proceed == true && context.mounted) await controller.startMonitoring();
+    return;
+  }
   await _showAlarmVolumeGuidanceDialog(context, controller);
 }
 
@@ -1138,12 +1157,12 @@ class _LargeStatusDisplay extends StatelessWidget {
     final statusCode = _statusCode(status);
     final screenSize = MediaQuery.of(context).size;
     final widthBased = screenSize.shortestSide * 0.72;
-    final heightBased =
-        (availableHeight != null && availableHeight!.isFinite)
-            ? availableHeight! * 0.42
-            : widthBased;
+    final heightBased = (availableHeight != null && availableHeight!.isFinite)
+        ? availableHeight! * 0.42
+        : widthBased;
     const minCircleSize = 180.0;
-    final maxCircleSize = math.max(minCircleSize, screenSize.shortestSide * 0.9);
+    final maxCircleSize =
+        math.max(minCircleSize, screenSize.shortestSide * 0.9);
     final circleSize = math
         .min(widthBased, heightBased)
         .clamp(minCircleSize, maxCircleSize)

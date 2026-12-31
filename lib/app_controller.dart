@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart'
     show ValueListenable, ValueNotifier, compute, kIsWeb;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -163,6 +164,13 @@ class AppController extends ChangeNotifier {
   String? _lastErrorMessage;
   String? _geoJsonFileName;
   String? _tempGeoJsonFilePath;
+  static const _alarmChannel = MethodChannel('argus/alarm');
+  bool get _isIOS => !kIsWeb && Platform.isIOS;
+  bool recommendIOS26 = false;
+  DateTime? _snoozeDeadline;
+  int _snoozeGeneration = 0;
+  bool _resumingSnooze = false;
+  bool _usesSystemAlarm = false;
   Timer? _alarmSnoozeTimer;
   bool _isAlarmSnoozed = false;
   int _monitoringRunId = 0;
@@ -215,6 +223,11 @@ class AppController extends ChangeNotifier {
     _config = (results[2]! as AppConfig).normalized();
     stateMachine.updateConfig(_config!);
 
+    if (_isIOS) {
+      await _cancelSnoozeReminder();
+      recommendIOS26 =
+          await _alarmChannel.invokeMethod<bool>('supportsAlarmKit') == false;
+    }
     // アラーム音量を設定
     notifier.setAlarmVolume(_config!.alarmVolume);
 
@@ -309,6 +322,16 @@ class AppController extends ChangeNotifier {
       return;
     }
 
+    if (_isIOS && !recommendIOS26) {
+      try {
+        final allowed = await _alarmChannel.invokeMethod<bool>('prepareSnooze');
+        if (allowed != true) {
+          _logWarning('ALERT', 'AlarmKit disabled. Using local notifications.');
+        }
+      } on PlatformException catch (error) {
+        _logWarning('ALERT', 'AlarmKit permission failed: $error');
+      }
+    }
     final initial = _latestFix;
     _standbyRequested = false;
     await _cancelStandby();
@@ -359,7 +382,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> canStartWithCurrentAlarmVolume() async {
-    if (!_isAndroid) {
+    if (!_isAndroid && !_isIOS) {
       return true;
     }
 
@@ -477,7 +500,11 @@ class AppController extends ChangeNotifier {
       unawaited(_triggerForgottenMonitoringReminder(_monitoringRunId));
     }
     await refreshMonitoringPermissionState();
-    if (_snapshot.status != LocationStateStatus.outer || _isAlarmSnoozed) {
+    if (_isAlarmSnoozed) {
+      await _checkSnoozeDeadline();
+      return;
+    }
+    if (_snapshot.status != LocationStateStatus.outer) {
       return;
     }
     try {
@@ -654,8 +681,8 @@ class AppController extends ChangeNotifier {
       // 一時ディレクトリに保存
       final tempDir = await getTemporaryDirectory();
       final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final tempFile = File(
-          '${tempDir.path}/temp_geojson_${timestamp}_$loadId.geojson');
+      final tempFile =
+          File('${tempDir.path}/temp_geojson_${timestamp}_$loadId.geojson');
       await tempFile.writeAsString(restoredGeoJson);
       if (_isDisposed || loadId != _geoJsonLoadId) {
         if (await tempFile.exists()) {
@@ -1013,6 +1040,9 @@ class AppController extends ChangeNotifier {
         'Safe zone exited.${_buildNavHint(_snapshot)}',
         timestamp: _snapshot.timestamp,
       );
+    } else if (_snapshot.status == LocationStateStatus.outer &&
+        _isAlarmSnoozed) {
+      await _checkSnoozeDeadline();
     } else if (previous == LocationStateStatus.outer &&
         _snapshot.status != LocationStateStatus.outer) {
       _clearAlarmSnooze();
@@ -1034,37 +1064,91 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    _clearAlarmSnooze();
+    final generation = ++_snoozeGeneration;
     _isAlarmSnoozed = true;
-    await notifier.stopAlarm();
-    _logInfo(
-      'ALERT',
-      'Alarm snoozed for 1 minute.${_buildNavHint(_snapshot)}',
-      timestamp: _snapshot.timestamp,
-    );
-    _alarmSnoozeTimer = Timer(const Duration(minutes: 1), () {
+    final deadline = DateTime.now().add(const Duration(minutes: 1));
+    try {
+      if (_isIOS) {
+        final method =
+            await _alarmChannel.invokeMethod<String>('scheduleSnooze');
+        if (generation != _snoozeGeneration) return;
+        _usesSystemAlarm = method == 'AlarmKit';
+        _logInfo('ALERT', 'Snooze scheduled via $method for $deadline');
+        if (method == 'notification' && !recommendIOS26) {
+          _lastErrorMessage = 'アラームを予約できないため通常通知を使います。消音時は音が鳴らない場合があります。';
+        }
+      }
+      await notifier.stopAlarm();
+    } catch (error) {
+      if (generation != _snoozeGeneration) return;
+      _clearAlarmSnooze();
+      _logWarning('ALERT', 'Snooze failed: $error');
+      _lastErrorMessage = '1分間停止できませんでした。警告を続けます。';
+      notifyListeners();
+      await notifier.resumeAlarm();
+      return;
+    }
+    if (generation != _snoozeGeneration) return;
+    _snoozeDeadline = deadline;
+    _logInfo('ALERT', 'Alarm snoozed for 1 minute.${_buildNavHint(_snapshot)}');
+    _alarmSnoozeTimer = Timer(deadline.difference(DateTime.now()), () {
       unawaited(_resumeAlarmAfterSnooze());
     });
     notifyListeners();
   }
 
+  Future<void> _checkSnoozeDeadline() async {
+    final deadline = _snoozeDeadline;
+    if (deadline != null && !DateTime.now().isBefore(deadline)) {
+      await _resumeAlarmAfterSnooze();
+    }
+  }
+
   Future<void> _resumeAlarmAfterSnooze() async {
-    _alarmSnoozeTimer = null;
-    if (!_isAlarmSnoozed || _snapshot.status != LocationStateStatus.outer) {
+    if (!_isAlarmSnoozed ||
+        _resumingSnooze ||
+        _snapshot.status != LocationStateStatus.outer) {
       return;
     }
+    // Let the system alert own playback on the lock screen. Otherwise a
+    // background GPS fix could cancel the alarm just as it starts ringing.
+    if (_usesSystemAlarm && !_foreground) return;
+    final generation = _snoozeGeneration;
+    _resumingSnooze = true;
+    _alarmSnoozeTimer?.cancel();
+    try {
+      await notifier.resumeAlarm();
+      if (generation != _snoozeGeneration) return;
+      _clearAlarmSnooze();
+      _logWarning(
+          'ALERT', 'Alarm resumed after snooze.${_buildNavHint(_snapshot)}');
+      notifyListeners();
+    } catch (error) {
+      if (generation != _snoozeGeneration) return;
+      _logWarning('ALERT', 'Alarm restart failed: $error');
+      _snoozeDeadline = DateTime.now().add(const Duration(seconds: 3));
+      _alarmSnoozeTimer = Timer(const Duration(seconds: 3), () {
+        unawaited(_resumeAlarmAfterSnooze());
+      });
+    } finally {
+      if (generation == _snoozeGeneration) _resumingSnooze = false;
+    }
+  }
 
-    _isAlarmSnoozed = false;
-    await notifier.resumeAlarm();
-    _logWarning(
-      'ALERT',
-      'Alarm resumed after snooze.${_buildNavHint(_snapshot)}',
-      timestamp: DateTime.now(),
-    );
-    notifyListeners();
+  Future<void> _cancelSnoozeReminder() async {
+    try {
+      await _alarmChannel.invokeMethod<void>('cancelSnooze');
+    } on PlatformException catch (error) {
+      _logWarning('ALERT', 'Snooze cancellation failed: $error');
+    }
   }
 
   void _clearAlarmSnooze() {
+    if (_isAlarmSnoozed && _isIOS) unawaited(_cancelSnoozeReminder());
+    _snoozeGeneration++;
+    _resumingSnooze = false;
+    _snoozeDeadline = null;
+    _usesSystemAlarm = false;
     _alarmSnoozeTimer?.cancel();
     _alarmSnoozeTimer = null;
     _isAlarmSnoozed = false;

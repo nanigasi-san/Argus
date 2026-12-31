@@ -952,6 +952,34 @@ void main() {
       expect(vibration.startCount, 2);
     });
 
+    testWidgets('failed snooze playback retries once and returns to alarming',
+        (tester) async {
+      final alarm = _AppControllerFailSecondStartAlarmPlayer();
+      final notifier = Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: alarm,
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+      final controller = support.buildTestController(
+        hasGeoJson: true,
+        notifier: notifier,
+        snapshot: StateSnapshot(
+          status: LocationStateStatus.outer,
+          timestamp: DateTime.utc(2024),
+          geoJsonLoaded: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+      await notifier.notifyOuter();
+      await controller.snoozeAlarmForOneMinute();
+      await tester.pump(const Duration(minutes: 1));
+      expect(alarm.playCount, 2);
+      expect(controller.isAlarmSnoozed, isTrue);
+      await tester.pump(const Duration(seconds: 3));
+      expect(alarm.playCount, 3);
+      expect(controller.isAlarmSnoozed, isFalse);
+    });
+
     testWidgets('snooze does not resume after returning to safe zone',
         (tester) async {
       final config = _testConfig();

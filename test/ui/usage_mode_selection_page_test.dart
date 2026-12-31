@@ -8,6 +8,14 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/test_doubles.dart';
 
 void main() {
+  testWidgets('older iOS shows a nonblocking alarm warning', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: UsageModeSelectionPage(recommendIOS26: true),
+    ));
+    expect(find.textContaining('iOS 26以上'), findsOneWidget);
+    expect(find.byKey(const Key('usageModeNextButton')), findsOneWidget);
+  });
+
   testWidgets('phone mode is selected by default and opens the existing home',
       (tester) async {
     await tester.pumpWidget(ArgusApp(controller: buildTestController()));

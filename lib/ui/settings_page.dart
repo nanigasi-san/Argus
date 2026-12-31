@@ -25,7 +25,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _gpsAccuracyThresholdController;
   late final TextEditingController _leaveConfirmSamplesController;
   late final TextEditingController _leaveConfirmSecondsController;
-  double _alarmVolume = 0.5;
+  double _alarmVolume = AppConfig.defaultAlarmVolume;
   bool _isSaving = false;
   bool _isExportingLogs = false;
   bool _fieldsInitialized = false;
@@ -501,7 +501,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             },
                           ),
                           Text(
-                            '音量: ${(_alarmVolume * 100).round()}% (デフォルト: 50%)',
+                            '音量: ${(_alarmVolume * 100).round()}% (デフォルト: 100%)',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                           if (isIOS) ...[

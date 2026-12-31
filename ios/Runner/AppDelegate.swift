@@ -1,3 +1,5 @@
+import AlarmKit
+import SwiftUI
 import AVFoundation
 import AudioToolbox
 import Flutter
@@ -6,6 +8,7 @@ import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let snooze = SnoozeReminder()
   private let alarmPlayer = IOSAlarmPlayer()
   private let vibrationPlayer = IOSVibrationPlayer()
   private var alarmChannel: FlutterMethodChannel?
@@ -48,6 +51,7 @@ import UserNotifications
   }
 
   override func applicationWillTerminate(_ application: UIApplication) {
+    snooze.cancel()
     alarmPlayer.stop()
     vibrationPlayer.stop()
     super.applicationWillTerminate(application)
@@ -55,6 +59,32 @@ import UserNotifications
 
   private func handleAlarmMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "supportsAlarmKit":
+      if #available(iOS 26, *) { result(true) } else { result(false) }
+    case "prepareSnooze":
+      Task { @MainActor in
+        if #available(iOS 26, *) {
+          let manager = AlarmManager.shared
+          if manager.authorizationState == .notDetermined {
+            _ = try? await manager.requestAuthorization()
+          }
+          result(manager.authorizationState == .authorized)
+        } else {
+          result(false)
+        }
+      }
+    case "scheduleSnooze":
+      let id = snooze.begin()
+      Task { @MainActor in
+        do {
+          result(try await snooze.schedule(id))
+        } catch {
+          result(FlutterError(code: "snooze_failed", message: error.localizedDescription, details: nil))
+        }
+      }
+    case "cancelSnooze":
+      snooze.cancel()
+      result(nil)
     case "play":
       let arguments = call.arguments as? [String: Any]
       let volume = (arguments?["volume"] as? NSNumber)?.doubleValue ?? 1.0
@@ -75,10 +105,8 @@ import UserNotifications
       vibrationPlayer.stop()
       result(nil)
     case "getAlarmVolumeState":
-      result([
-        "supported": false,
-        "message": "iOSではアプリ内から警告音量を正確に確認できません。端末の音量とサイレントモードを確認してください。",
-      ])
+      let volume = Double(AVAudioSession.sharedInstance().outputVolume)
+      result(["current": Int((volume * 100).rounded()), "max": 100, "percent": volume])
     case "openSoundSettings":
       guard let url = URL(string: UIApplication.openSettingsURLString) else {
         result(
@@ -266,5 +294,90 @@ private enum IOSAlarmError: LocalizedError {
     case .playbackFailed:
       return "iOS could not start alarm playback."
     }
+  }
+}
+
+@available(iOS 26, *)
+private struct SnoozeMetadata: AlarmMetadata {}
+
+@MainActor
+private final class SnoozeReminder {
+  private let key = "argus.pendingSnoozeID"
+  private var pendingID: UUID? {
+    get { UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:)) }
+    set { UserDefaults.standard.set(newValue?.uuidString, forKey: key) }
+  }
+
+  func begin() -> UUID {
+    cancel()
+    let id = UUID()
+    pendingID = id
+    return id
+  }
+
+  func schedule(_ id: UUID) async throws -> String {
+    guard pendingID == id else { throw CancellationError() }
+    let deadline = Date().addingTimeInterval(60)
+    if #available(iOS 26, *), AlarmManager.shared.authorizationState == .authorized {
+      do {
+        let alert: AlarmPresentation.Alert
+        if #available(iOS 26.1, *) {
+          alert = AlarmPresentation.Alert(title: "ARGUS：競技エリアを確認してください")
+        } else {
+          alert = AlarmPresentation.Alert(
+            title: "ARGUS：競技エリアを確認してください",
+            stopButton: AlarmButton(text: "停止", textColor: .white, systemImageName: "stop.fill")
+          )
+        }
+        let attributes = AlarmAttributes(
+          presentation: AlarmPresentation(alert: alert), metadata: SnoozeMetadata(), tintColor: .red
+        )
+        _ = try await AlarmManager.shared.schedule(
+          id: id, configuration: .alarm(schedule: .fixed(deadline), attributes: attributes,
+                                        sound: .named("alarm.caf"))
+        )
+        // Recovery or race termination can occur while the system schedules the alarm.
+        if pendingID != id { remove(id) }
+        return "AlarmKit"
+      } catch {
+        NSLog("ARGUS AlarmKit scheduling failed: %@", error.localizedDescription)
+      }
+    }
+    guard pendingID == id else { throw CancellationError() }
+    let content = UNMutableNotificationContent()
+    content.title = "ARGUS警告"
+    content.body = "1分間の停止が終了しました。競技エリアを確認してください。"
+    content.sound = UNNotificationSound(named: UNNotificationSoundName("alarm.caf"))
+    content.interruptionLevel = .timeSensitive
+    let trigger = UNTimeIntervalNotificationTrigger(
+      timeInterval: max(1, deadline.timeIntervalSinceNow), repeats: false
+    )
+    try await UNUserNotificationCenter.current().add(
+      UNNotificationRequest(identifier: id.uuidString, content: content, trigger: trigger)
+    )
+    if pendingID != id { remove(id) }
+    return "notification"
+  }
+
+  func cancel() {
+    guard let id = pendingID else { return }
+    pendingID = nil
+    remove(id)
+  }
+
+  private func remove(_ id: UUID) {
+    if #available(iOS 26, *) {
+      let manager = AlarmManager.shared
+      if manager.authorizationState == .authorized {
+        do {
+          try manager.cancel(id: id)
+        } catch {
+          NSLog("ARGUS alarm cancellation: %@", error.localizedDescription)
+        }
+      }
+    }
+    let center = UNUserNotificationCenter.current()
+    center.removePendingNotificationRequests(withIdentifiers: [id.uuidString])
+    center.removeDeliveredNotifications(withIdentifiers: [id.uuidString])
   }
 }

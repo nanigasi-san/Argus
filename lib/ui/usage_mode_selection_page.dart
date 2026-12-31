@@ -11,7 +11,9 @@ const _modeAccentBlue = AppPalette.accent;
 /// The entry screen only selects a destination; monitoring and transfer keep
 /// using their existing pages and shared AppController.
 class UsageModeSelectionPage extends StatefulWidget {
-  const UsageModeSelectionPage({super.key});
+  const UsageModeSelectionPage({super.key, this.recommendIOS26 = false});
+
+  final bool recommendIOS26;
 
   @override
   State<UsageModeSelectionPage> createState() => _UsageModeSelectionPageState();
@@ -36,13 +38,15 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
     return Scaffold(
       backgroundColor: colors.surface,
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 440,
+                  minHeight: constraints.maxHeight,
+                ),
+                child: IntrinsicHeight(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 28, 20, 28),
                     child: Column(
@@ -74,6 +78,16 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
                             height: 1.5,
                           ),
                         ),
+                        if (widget.recommendIOS26) ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            'iOS 26以上を推奨します。現在のiOSでは、1分間停止後に画面ロック中や消音時に警告音が鳴らない場合があります。',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colors.error,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 34),
                         _ModeChoiceCard(
                           key: const Key('phoneModeChoice'),
@@ -91,7 +105,8 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
                           selected: _selectedMode == _UsageMode.garmin,
                           icon: Icons.watch_outlined,
                           title: 'GARMINだけで利用\n（試験機能）',
-                          description: '時計用ARGUS Data Fieldを導入し、\nスマホから境界データを送信します。',
+                          description:
+                              '時計用ARGUS Data Fieldを導入し、\nスマホから境界データを送信します。',
                           onTap: () => setState(
                             () => _selectedMode = _UsageMode.garmin,
                           ),
@@ -122,7 +137,7 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

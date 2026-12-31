@@ -77,15 +77,18 @@ class _ArgusAppState extends State<ArgusApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final selection = UsageModeSelectionPage(
+      recommendIOS26: widget.controller.recommendIOS26,
+    );
     final home = LaunchSplashOverlay(
       duration: widget.launchSplashDuration,
       child: widget.upgrader == null
-          ? const UsageModeSelectionPage()
+          ? selection
           : UpgradeAlert(
               upgrader: widget.upgrader!,
               showIgnore: false,
               showReleaseNotes: false,
-              child: const UsageModeSelectionPage(),
+              child: selection,
             ),
     );
     return ChangeNotifierProvider.value(
