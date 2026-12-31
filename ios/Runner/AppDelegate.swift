@@ -1,5 +1,7 @@
+#if canImport(AlarmKit)
 import AlarmKit
 import SwiftUI
+#endif
 import AVFoundation
 import AudioToolbox
 import Flutter
@@ -60,18 +62,24 @@ import UserNotifications
   private func handleAlarmMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "supportsAlarmKit":
+      #if canImport(AlarmKit)
       if #available(iOS 26, *) { result(true) } else { result(false) }
+      #else
+      result(false)
+      #endif
     case "prepareSnooze":
       Task { @MainActor in
+        #if canImport(AlarmKit)
         if #available(iOS 26, *) {
           let manager = AlarmManager.shared
           if manager.authorizationState == .notDetermined {
             _ = try? await manager.requestAuthorization()
           }
           result(manager.authorizationState == .authorized)
-        } else {
-          result(false)
+          return
         }
+        #endif
+        result(false)
       }
     case "scheduleSnooze":
       let id = snooze.begin()
@@ -105,7 +113,7 @@ import UserNotifications
       vibrationPlayer.stop()
       result(nil)
     case "getAlarmVolumeState":
-      let volume = Double(AVAudioSession.sharedInstance().outputVolume)
+      let volume = alarmPlayer.currentOutputVolume()
       result(["current": Int((volume * 100).rounded()), "max": 100, "percent": volume])
     case "openSoundSettings":
       guard let url = URL(string: UIApplication.openSettingsURLString) else {
@@ -196,6 +204,23 @@ private final class IOSAlarmPlayer: NSObject {
       )
       throw error
     }
+  }
+
+  func currentOutputVolume() -> Double {
+    let session = AVAudioSession.sharedInstance()
+    if isAlarming || (player?.isPlaying ?? false) {
+      return Double(AVAudioSession.sharedInstance().outputVolume)
+    }
+    // AVAudioSession.outputVolume can return a stale cached value while the
+    // session is inactive. Activate briefly with .ambient + .mixWithOthers so
+    // other audio is not interrupted.
+    try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+    let activated = (try? session.setActive(true)) != nil
+    let volume = Double(AVAudioSession.sharedInstance().outputVolume)
+    if activated {
+      try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    return volume
   }
 
   func stop() {
@@ -309,8 +334,10 @@ private enum IOSAlarmError: LocalizedError {
   }
 }
 
+#if canImport(AlarmKit)
 @available(iOS 26, *)
 private struct SnoozeMetadata: AlarmMetadata {}
+#endif
 
 @MainActor
 private final class SnoozeReminder {
@@ -330,6 +357,7 @@ private final class SnoozeReminder {
   func schedule(_ id: UUID) async throws -> String {
     guard pendingID == id else { throw CancellationError() }
     let deadline = Date().addingTimeInterval(60)
+    #if canImport(AlarmKit)
     if #available(iOS 26, *), AlarmManager.shared.authorizationState == .authorized {
       do {
         let alert: AlarmPresentation.Alert
@@ -355,6 +383,7 @@ private final class SnoozeReminder {
         NSLog("ARGUS AlarmKit scheduling failed: %@", error.localizedDescription)
       }
     }
+    #endif
     guard pendingID == id else { throw CancellationError() }
     let content = UNMutableNotificationContent()
     content.title = "ARGUS警告"
@@ -378,6 +407,7 @@ private final class SnoozeReminder {
   }
 
   private func remove(_ id: UUID) {
+    #if canImport(AlarmKit)
     if #available(iOS 26, *) {
       let manager = AlarmManager.shared
       if manager.authorizationState == .authorized {
@@ -388,6 +418,7 @@ private final class SnoozeReminder {
         }
       }
     }
+    #endif
     let center = UNUserNotificationCenter.current()
     center.removePendingNotificationRequests(withIdentifiers: [id.uuidString])
     center.removeDeliveredNotifications(withIdentifiers: [id.uuidString])

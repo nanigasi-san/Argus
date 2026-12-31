@@ -771,6 +771,45 @@ void main() {
       expect(opened, isTrue);
     });
 
+    test('MethodChannelAlarmClient forwards snooze reminder methods', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('argus/alarm'),
+        (call) async {
+          calls.add(call);
+          switch (call.method) {
+            case 'supportsAlarmKit':
+              return true;
+            case 'prepareSnooze':
+              return true;
+            case 'scheduleSnooze':
+              return 'AlarmKit';
+            case 'cancelSnooze':
+              return null;
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(const MethodChannel('argus/alarm'), null);
+      });
+
+      const client = MethodChannelAlarmClient();
+      expect(await client.supportsAlarmKit(), isTrue);
+      expect(await client.prepareSnooze(), isTrue);
+      expect(await client.scheduleSnooze(), 'AlarmKit');
+      await client.cancelSnooze();
+
+      expect(calls.map((call) => call.method), [
+        'supportsAlarmKit',
+        'prepareSnooze',
+        'scheduleSnooze',
+        'cancelSnooze',
+      ]);
+    });
+
     test('AlarmVolumeState validates MethodChannel maps', () {
       expect(
         AlarmVolumeState.fromMap(

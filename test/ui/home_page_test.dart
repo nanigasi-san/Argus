@@ -1069,7 +1069,7 @@ void main() {
     );
   });
 
-  testWidgets('non-Android start is not blocked by alarm volume check',
+  testWidgets('desktop start is not blocked by alarm volume check',
       (tester) async {
     final alarmVolumeClient = RecordingAlarmVolumeClient(
       states: const [
@@ -1081,6 +1081,7 @@ void main() {
       permissionCoordinator: _GrantedPermissionCoordinator(),
       alarmVolumeClient: alarmVolumeClient,
       isAndroid: false,
+      isIOS: false,
       snapshot: StateSnapshot(
         status: LocationStateStatus.waitStart,
         timestamp: DateTime.utc(2024, 1, 1),
@@ -1095,6 +1096,49 @@ void main() {
 
     expect(locationService.hasStarted, isTrue);
     expect(alarmVolumeClient.checkCount, 0);
+  });
+
+  testWidgets('low iOS media volume shows advisory dialog and allows starting',
+      (tester) async {
+    final alarmVolumeClient = RecordingAlarmVolumeClient(
+      states: const [
+        AlarmVolumeState(current: 20, max: 100, percent: 0.2),
+      ],
+    );
+    final snoozeClient = RecordingSnoozeReminderClient();
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: _GrantedPermissionCoordinator(),
+      alarmVolumeClient: alarmVolumeClient,
+      snoozeReminderClient: snoozeClient,
+      isAndroid: false,
+      isIOS: true,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.waitStart,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+    final locationService = controller.locationService as FakeLocationService;
+
+    await _pumpHome(tester, controller, platform: TargetPlatform.iOS);
+    await _tapWaitStart(tester);
+    await tester.pumpAndSettle();
+
+    expect(locationService.hasStarted, isFalse);
+    expect(find.text('メディア音量が低くなっています'), findsOneWidget);
+
+    await tester.tap(find.text('戻る'));
+    await tester.pumpAndSettle();
+    expect(locationService.hasStarted, isFalse);
+
+    await _tapWaitStart(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('監視を開始'));
+    await tester.pumpAndSettle();
+
+    expect(locationService.hasStarted, isTrue);
+    expect(snoozeClient.calls, contains('prepareSnooze'));
   });
 
   testWidgets('sound settings failure shows snackbar', (tester) async {

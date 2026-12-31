@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart'
-    show ValueListenable, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -342,7 +341,7 @@ Future<void> _startMonitoringAfterAlarmCheck(
     return;
   }
 
-  if (defaultTargetPlatform == TargetPlatform.iOS) {
+  if (controller.isIOS) {
     final proceed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(

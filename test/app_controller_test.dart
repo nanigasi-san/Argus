@@ -1005,6 +1005,118 @@ void main() {
       expect(controller.isAlarmSnoozed, isFalse);
     });
 
+    test('iOS initialize tolerates supportsAlarmKit failure', () async {
+      final snoozeClient = support.RecordingSnoozeReminderClient(
+        throwOnSupportsAlarmKit: true,
+      );
+      final controller = support.buildTestController(
+        developerMode: true,
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+        snoozeReminderClient: snoozeClient,
+        isIOS: true,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+
+      expect(controller.recommendIOS26, isFalse);
+      expect(
+        snoozeClient.calls,
+        ['cancelSnooze', 'supportsAlarmKit'],
+      );
+      expect(
+        controller.logs.any(
+          (entry) =>
+              entry.message.startsWith('AlarmKit capability check failed:'),
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets(
+        'iOS foreground snooze cancels AlarmKit before resuming in-app alarm',
+        (tester) async {
+      final events = <String>[];
+      final alarm = _EventRecordingAlarmPlayer(events);
+      final snoozeClient = support.RecordingSnoozeReminderClient(
+        scheduleMethod: 'AlarmKit',
+        onCall: events.add,
+      );
+      final notifier = Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: alarm,
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+      final controller = support.buildTestController(
+        hasGeoJson: true,
+        notifier: notifier,
+        snoozeReminderClient: snoozeClient,
+        isIOS: true,
+        snapshot: StateSnapshot(
+          status: LocationStateStatus.outer,
+          timestamp: DateTime.utc(2024),
+          geoJsonLoaded: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await notifier.notifyOuter();
+      await controller.snoozeAlarmForOneMinute();
+      events.clear();
+
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pump();
+
+      expect(controller.isAlarmSnoozed, isFalse);
+      expect(events, ['cancelSnooze', 'start']);
+    });
+
+    testWidgets(
+        'iOS background AlarmKit snooze waits for foreground resume before in-app alarm',
+        (tester) async {
+      final events = <String>[];
+      final alarm = _EventRecordingAlarmPlayer(events);
+      final snoozeClient = support.RecordingSnoozeReminderClient(
+        scheduleMethod: 'AlarmKit',
+        onCall: events.add,
+      );
+      final notifier = Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: alarm,
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+      final controller = support.buildTestController(
+        hasGeoJson: true,
+        notifier: notifier,
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+        snoozeReminderClient: snoozeClient,
+        isIOS: true,
+        snapshot: StateSnapshot(
+          status: LocationStateStatus.outer,
+          timestamp: DateTime.utc(2024),
+          geoJsonLoaded: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await notifier.notifyOuter();
+      await controller.snoozeAlarmForOneMinute();
+      await controller.handleAppPaused();
+      events.clear();
+
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pump();
+
+      // System AlarmKit owns playback while screen is locked/backgrounded.
+      expect(controller.isAlarmSnoozed, isTrue);
+      expect(events, isEmpty);
+
+      // Returning to foreground cancels AlarmKit and resumes in-app alarm.
+      await controller.handleAppResumed();
+      expect(controller.isAlarmSnoozed, isFalse);
+      expect(events, ['cancelSnooze', 'start']);
+    });
+
     testWidgets('snooze does not resume after returning to safe zone',
         (tester) async {
       final config = _testConfig();
@@ -2903,4 +3015,22 @@ class _FailingStartLocationService implements LocationService {
 
   @override
   Future<void> stop() async {}
+}
+
+class _EventRecordingAlarmPlayer extends FakeAlarmPlayer {
+  _EventRecordingAlarmPlayer(this.events);
+
+  final List<String> events;
+
+  @override
+  Future<void> start() async {
+    events.add('start');
+    await super.start();
+  }
+
+  @override
+  Future<void> stop() async {
+    events.add('stop');
+    await super.stop();
+  }
 }

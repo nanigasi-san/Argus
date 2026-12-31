@@ -493,8 +493,15 @@ abstract class AlarmVolumeClient {
   Future<bool> openSoundSettings();
 }
 
+abstract class SnoozeReminderClient {
+  Future<bool> supportsAlarmKit();
+  Future<bool> prepareSnooze();
+  Future<String?> scheduleSnooze();
+  Future<void> cancelSnooze();
+}
+
 class MethodChannelAlarmClient
-    implements AlarmPlatformClient, AlarmVolumeClient {
+    implements AlarmPlatformClient, AlarmVolumeClient, SnoozeReminderClient {
   const MethodChannelAlarmClient();
 
   static const MethodChannel _channel = MethodChannel('argus/alarm');
@@ -530,6 +537,26 @@ class MethodChannelAlarmClient
   @override
   Future<bool> openSoundSettings() async {
     return await _channel.invokeMethod<bool>('openSoundSettings') ?? false;
+  }
+
+  @override
+  Future<bool> supportsAlarmKit() async {
+    return await _channel.invokeMethod<bool>('supportsAlarmKit') ?? false;
+  }
+
+  @override
+  Future<bool> prepareSnooze() async {
+    return await _channel.invokeMethod<bool>('prepareSnooze') ?? false;
+  }
+
+  @override
+  Future<String?> scheduleSnooze() {
+    return _channel.invokeMethod<String>('scheduleSnooze');
+  }
+
+  @override
+  Future<void> cancelSnooze() {
+    return _channel.invokeMethod<void>('cancelSnooze');
   }
 }
 

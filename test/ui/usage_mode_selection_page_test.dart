@@ -1,11 +1,25 @@
 import 'package:argus/main.dart';
+import 'package:argus/platform/permission_coordinator.dart';
 import 'package:argus/ui/garmin_transfer_page.dart';
 import 'package:argus/ui/home_page.dart';
 import 'package:argus/ui/usage_mode_selection_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../support/test_doubles.dart';
+
+class _GrantedPermissionCoordinator extends PermissionCoordinator {
+  @override
+  Future<MonitoringPermissionState> refreshMonitoringPermissionState() async {
+    return const MonitoringPermissionState(
+      notificationStatus: PermissionStatus.granted,
+      locationWhenInUseStatus: PermissionStatus.granted,
+      locationAlwaysStatus: PermissionStatus.granted,
+      locationServicesEnabled: true,
+    );
+  }
+}
 
 void main() {
   testWidgets('older iOS shows a nonblocking alarm warning', (tester) async {
@@ -14,6 +28,26 @@ void main() {
     ));
     expect(find.textContaining('iOS 26以上'), findsOneWidget);
     expect(find.byKey(const Key('usageModeNextButton')), findsOneWidget);
+  });
+
+  testWidgets('reactively shows iOS 26 warning after controller initialize',
+      (tester) async {
+    final controller = buildTestController(
+      isIOS: true,
+      permissionCoordinator: _GrantedPermissionCoordinator(),
+      snoozeReminderClient: RecordingSnoozeReminderClient(
+        alarmKitSupported: false,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(ArgusApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('iOS 26以上'), findsNothing);
+
+    await controller.initialize();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('iOS 26以上'), findsOneWidget);
   });
 
   testWidgets('phone mode is selected by default and opens the existing home',

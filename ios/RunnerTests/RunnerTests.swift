@@ -16,10 +16,12 @@ class RunnerTests: XCTestCase {
   func testLocationPurposeStringsExplainBackgroundMonitoring() {
     let whenInUse = Bundle.main.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription") as? String
     let always = Bundle.main.object(forInfoDictionaryKey: "NSLocationAlwaysAndWhenInUseUsageDescription") as? String
+    let alarmKit = Bundle.main.object(forInfoDictionaryKey: "NSAlarmKitUsageDescription") as? String
 
     XCTAssertTrue(whenInUse?.contains("競技エリア") == true)
     XCTAssertTrue(always?.contains("画面ロック中") == true)
     XCTAssertTrue(always?.contains("離脱を検知") == true)
+    XCTAssertTrue(alarmKit?.contains("アラーム") == true)
   }
 
   func testSceneLifecycleIsConfigured() {

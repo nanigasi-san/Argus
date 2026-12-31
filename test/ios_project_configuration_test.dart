@@ -8,6 +8,7 @@ void main() {
     test('declares the required permissions and background modes', () {
       final infoPlist = File('ios/Runner/Info.plist').readAsStringSync();
 
+      expect(infoPlist, contains('<key>NSAlarmKitUsageDescription</key>'));
       expect(infoPlist, contains('<key>NSCameraUsageDescription</key>'));
       expect(infoPlist, contains('<key>ITSAppUsesNonExemptEncryption</key>'));
       expect(infoPlist,
@@ -112,6 +113,11 @@ void main() {
       expect(appDelegate, contains('kSystemSoundID_Vibrate'));
       expect(appDelegate, contains('case "startVibration"'));
       expect(appDelegate, contains('case "stopVibration"'));
+      expect(appDelegate, contains('#if canImport(AlarmKit)'));
+      expect(appDelegate, contains('case "supportsAlarmKit"'));
+      expect(appDelegate, contains('case "prepareSnooze"'));
+      expect(appDelegate, contains('case "scheduleSnooze"'));
+      expect(appDelegate, contains('case "cancelSnooze"'));
       expect(appDelegate, contains('case "getAlarmVolumeState"'));
       expect(appDelegate,
           contains('AVAudioSession.sharedInstance().outputVolume'));

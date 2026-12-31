@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../app_controller.dart';
 import '../theme/app_palette.dart';
 import 'garmin_transfer_page.dart';
 import 'home_page.dart';
@@ -11,9 +13,9 @@ const _modeAccentBlue = AppPalette.accent;
 /// The entry screen only selects a destination; monitoring and transfer keep
 /// using their existing pages and shared AppController.
 class UsageModeSelectionPage extends StatefulWidget {
-  const UsageModeSelectionPage({super.key, this.recommendIOS26 = false});
+  const UsageModeSelectionPage({super.key, this.recommendIOS26});
 
-  final bool recommendIOS26;
+  final bool? recommendIOS26;
 
   @override
   State<UsageModeSelectionPage> createState() => _UsageModeSelectionPageState();
@@ -35,6 +37,10 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final recommendIOS26 = widget.recommendIOS26 ??
+        context.select<AppController, bool>(
+          (controller) => controller.recommendIOS26,
+        );
     return Scaffold(
       backgroundColor: colors.surface,
       body: SafeArea(
@@ -78,7 +84,7 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
                             height: 1.5,
                           ),
                         ),
-                        if (widget.recommendIOS26) ...[
+                        if (recommendIOS26) ...[
                           const SizedBox(height: 16),
                           Text(
                             'iOS 26以上を推奨します。現在のiOSでは、1分間停止後に画面ロック中や消音時に警告音が鳴らない場合があります。',
