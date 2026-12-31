@@ -90,8 +90,12 @@
 - **アラーム音**: Android / iOS は `argus/alarm` MethodChannel のネイティブループ再生を使用。iOSは画面ロック中の到達性を確保するため、Time Sensitiveローカル通知にもバンドル済み `alarm.caf` を設定する。フォアグラウンドでは通知音を提示せずネイティブ再生を使う。`Notifier.stopAlarm()` で停止。
 - **iOS警告音テスト**: 設定画面から現在のスライダー音量で音声だけを開始・停止できる。通知・バイブは発生せず、ホーム画面でも継続する。設定画面終了、監視開始、アプリ終了では停止する。
 - **バイブレーション**: Android / iOS は `argus/alarm` MethodChannel のネイティブ実装を使用。Android は `VibrationEffect` の波形、iOS は `AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)` の繰り返しで警告中のバイブを制御する。
-- **音量チェック**: Android は監視開始前に端末のアラーム音量を確認し、`percent >= 0.5` なら開始可、50% 未満なら開始をブロックして「５０％以上」警告と音設定画面への導線を表示する。取得失敗時は warning ログを残し、監視開始はブロックしない。
-- **音設定**: MethodChannel `argus/alarm` の `openSoundSettings` を呼ぶ。Android 側は `ACTION_SOUND_SETTINGS` を開き、失敗時は `ACTION_SETTINGS` にフォールバックする。iOS 側はアプリの設定画面を開く。iOS では警告音量をアプリ内から正確に取得できないため、`getAlarmVolumeState` は非対応である旨の代替応答を返す。
+- **音量チェック**:
+  - Android は監視開始前に端末のアラーム音量を確認し、`percent >= 0.5` なら開始可、50% 未満なら開始をブロックして「５０％以上」警告と音設定画面への導線を表示する。
+  - iOS は `AVAudioSession.outputVolume`（メディア音量）を確認し、50% 未満なら「メディア音量が低くなっています」確認ダイアログを表示する（「戻る」または「監視を開始」を選択可能）。
+  - さらに両OS共通で、監視開始時にアプリ内設定音量が 100% 未満の場合は「今の設定音量は{now}%です。100%にしますか？」ダイアログを表示し、「はい」で 100% へ保存・反映してから開始、「いいえ(動作テストでの利用)」で現在値のまま開始できる。
+  - 端末音量の取得失敗時は warning ログを残し、監視開始はブロックしない。
+- **音設定**: MethodChannel `argus/alarm` の `openSoundSettings` を呼ぶ。Android 側は `ACTION_SOUND_SETTINGS` を開き、失敗時は `ACTION_SETTINGS` にフォールバックする。iOS 側はアプリの設定画面を開く。iOS 26 以上では 10〜60秒のミュート明け再警告に `AlarmKit`（停止ボタンで ARGUS を前面起動する `LiveActivityIntent` 付き）を使用し、未対応・未許可時は Time Sensitive 通知へフォールバックする。
 - **復帰通知**: INNER/NEAR 復帰時に通知をキャンセルし、アラームを停止。
 - **権限要求**: 通知・位置情報の権限状態は `PermissionCoordinator` が確認・要求する。iOSの事前説明は単一の「続ける」のみで、拒否後に設定アプリを自動表示しない。設定はユーザーが権限カードから明示的に開く。Androidの拒否後導線は従来どおり維持する。`Notifier` は通知権限を直接要求しない。監視開始ブロック条件は位置サービス有効 + Always 位置権限。
 
@@ -128,7 +132,7 @@
 
 #### SettingsPage
 
-- **設定フォーム**: 境界バッファ距離、範囲外確定サンプル数・時間、GPS精度の閾値、位置更新間隔、警告音量を編集し、「設定を反映」で保存する。監視中の変更は監視を再開して適用する。
+- **設定フォーム**: 境界バッファ距離（0〜100m）、範囲外確定サンプル数・時間、GPS精度の閾値（5〜50m）、位置更新間隔、警告音量（0〜100%）、ミュート時間（10〜60秒・10秒刻み）を編集すると自動で保存・反映する（入力は350msデバウンス、スライダーは操作確定時に即時反映）。監視中の変更は監視を再開して適用する。
 - **Developer mode switch**: 距離/方位の詳細情報を常時表示するかどうかを切り替え。デフォルトは OFF。
 - **ログを出力**: JSONL形式でダイアログに表示する。
 
@@ -445,12 +449,13 @@ stateDiagram-v2
 
 | 項目                  | キー                    | 型               | デフォルト                              | 説明                                                                       |
 | --------------------- | ----------------------- | ---------------- | --------------------------------------- | -------------------------------------------------------------------------- |
-| Inner buffer          | `inner_buffer_m`        | double           | 0.0                                     | エリア境界との距離バッファ（メートル）。この距離未満で `near` 状態になる。既存の保存済み値も更新時に一度だけ0mへ移行し、他の設定値は維持する。 |
+| Inner buffer          | `inner_buffer_m`        | double           | 0.0                                     | エリア境界との距離バッファ（メートル、範囲 0〜100）。この距離未満で `near` 状態になる。 |
 | Leave confirm samples | `leave_confirm_samples` | int              | 3                                       | OUTER 確定に必要な連続サンプル数。                                         |
 | Leave confirm seconds | `leave_confirm_seconds` | int              | 10                                      | OUTER 確定に必要な経過秒数。                                               |
-| GPS bad threshold     | `gps_accuracy_bad_m`    | double           | 40.0                                    | 位置精度がこの値を超えると `gpsBad` 状態になる（メートル）。               |
+| GPS bad threshold     | `gps_accuracy_bad_m`    | double           | 30.0                                    | 位置精度がこの値を超えると `gpsBad` 状態になる（メートル、範囲 5〜50）。   |
 | Sample interval       | `sample_interval_s`     | Map<String, int> | `{"slow": 15, "normal": 8, "fast": 3}`  | 位置取得間隔（秒）。`fast` が優先的に使用される。                          |
-| Alarm volume          | `alarm_volume`         | double           | 0.5                                     | 警告音量。0.0〜1.0の範囲に正規化する。                                      |
+| Alarm volume          | `alarm_volume`          | double           | 1.0                                     | 警告音量。0.0〜1.0の範囲に正規化する。                                     |
+| Alarm snooze seconds  | `alarm_snooze_seconds`  | int              | 60                                      | 警告音ミュート時間（秒）。10〜60の範囲、10秒刻みに正規化する。             |
 
 ---
 
@@ -475,7 +480,7 @@ stateDiagram-v2
 
 ### 9.2 SettingsPage
 
-- **設定フォーム**: 数値・スライダーを編集し「設定を反映」で保存する。項目は1.8を参照。
+- **設定フォーム**: 数値・スライダーを編集すると自動で保存・反映する。項目は1.8を参照。
 - **Developer mode switch**: 距離/方位の詳細情報を常時表示するかどうかを切り替え。デフォルトは OFF。
 - **ログを出力**: JSONL形式でダイアログに表示する。
 

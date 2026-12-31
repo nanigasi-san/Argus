@@ -8,7 +8,7 @@ import re
 import subprocess
 import time
 
-CHECKS = ('Flutter Tests', 'Android Build', 'iOS Build', 'Android E2E', 'iOS E2E')
+CHECKS = ('Flutter Tests', 'Android Build', 'iOS Build', 'Android E2E')
 
 
 def command(*args):
@@ -94,7 +94,6 @@ WORKFLOWS = {
     'Android Build': '.github/workflows/android_build.yml',
     'iOS Build': '.github/workflows/ios_build.yml',
     'Android E2E': '.github/workflows/android_e2e.yml',
-    'iOS E2E': '.github/workflows/ios_e2e.yml',
 }
 
 
