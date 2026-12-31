@@ -846,6 +846,31 @@ void main() {
           'Alarm playback reasserted after app resume.');
     });
 
+    test('locking during resume keeps the active warning playing', () async {
+      final alarm = FakeAlarmPlayer();
+      final notifier = Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: alarm,
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+      final controller = support.buildTestController(
+        notifier: notifier,
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+        snapshot: StateSnapshot(
+          status: LocationStateStatus.outer,
+          timestamp: DateTime.utc(2024),
+          geoJsonLoaded: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+      await notifier.notifyOuter();
+      final resume = controller.handleAppResumed();
+      await controller.handleAppPaused();
+      await resume;
+      expect(alarm.playCount, 1);
+      expect(alarm.stopCount, 0);
+    });
+
     test('handleAppResumed logs reassertion failures', () async {
       final config = _testConfig();
       final alarm = _AppControllerFailSecondStartAlarmPlayer();

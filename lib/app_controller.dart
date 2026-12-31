@@ -500,6 +500,7 @@ class AppController extends ChangeNotifier {
       unawaited(_triggerForgottenMonitoringReminder(_monitoringRunId));
     }
     await refreshMonitoringPermissionState();
+    if (!_foreground || _isDisposed) return;
     if (_isAlarmSnoozed) {
       await _checkSnoozeDeadline();
       return;

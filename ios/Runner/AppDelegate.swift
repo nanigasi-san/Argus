@@ -177,8 +177,13 @@ private final class IOSAlarmPlayer: NSObject {
   }
 
   func play(volume: Double) throws {
-    stop()
     lastVolume = min(max(volume, 0), 1)
+    // Lifecycle callbacks can race with screen lock. Keep a playing session
+    // alive because iOS may reject a new activation in the background.
+    if let player, player.isPlaying {
+      player.volume = Float(lastVolume)
+      return
+    }
     isAlarming = true
 
     do {
@@ -212,8 +217,15 @@ private final class IOSAlarmPlayer: NSObject {
     }
 
     let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.playback, mode: .default)
-    try session.setActive(true)
+    do {
+      try session.setCategory(.playback, mode: .default)
+      try session.setActive(true)
+    } catch {
+      // A background app may not interrupt another active audio session.
+      NSLog("ARGUS audio activation failed, retrying mixed: %@", error.localizedDescription)
+      try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+      try session.setActive(true)
+    }
 
     let player = try AVAudioPlayer(contentsOf: soundURL)
     player.numberOfLoops = -1
