@@ -80,6 +80,21 @@ class SimulatorTests(unittest.TestCase):
     def test_missing_simulator_gui_does_not_block_xctest(self):
         self.run_boot(gui_failure=True)
 
+    def test_install_retries_once_after_timeout(self):
+        attempts = []
+
+        def flaky_install(command, **kwargs):
+            attempts.append((command, kwargs))
+            if len(attempts) == 1:
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(e2e.subprocess, "run", side_effect=flaky_install):
+            e2e.install_app("device", Path("Runner.app"), timeout=240, attempts=2)
+
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0][1], {"check": True, "timeout": 240})
+
 
 class SequentialPreparationTests(unittest.TestCase):
     def run_e2e(self, failure=None, boot_simulator=True):

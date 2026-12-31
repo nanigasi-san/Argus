@@ -70,6 +70,7 @@ class CoreE2eHarness {
       ),
       compassService: const SilentCompassService(),
       alarmVolumeClient: const FixedAlarmVolumeClient(),
+      snoozeReminderClient: const HarnessSnoozeReminderClient(),
     );
     await harness.controller.initialize();
     return harness;

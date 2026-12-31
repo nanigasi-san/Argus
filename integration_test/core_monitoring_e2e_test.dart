@@ -262,7 +262,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('innerBufferField')), '50');
     FocusManager.instance.primaryFocus?.unfocus();
-    await tester.pump(const Duration(milliseconds: 450));
+    // LiveTestWidgetsFlutterBinding.pump(duration) does not sleep real time;
+    // wait past SettingsPage's 350ms auto-save debounce before asserting.
+    await Future<void>.delayed(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
     expect(harness.controller.config!.innerBufferM, 50);
     expect(harness.location.lastStartConfig!.innerBufferM, 50);
