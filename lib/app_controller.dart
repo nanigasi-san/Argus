@@ -588,6 +588,24 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// アラーム設定音量のみを更新して保存・反映します。
+  Future<void> updateAlarmVolume(double alarmVolume) async {
+    final currentConfig = _config;
+    if (currentConfig == null) {
+      return;
+    }
+    await updateConfig(
+      AppConfig(
+        innerBufferM: currentConfig.innerBufferM,
+        leaveConfirmSamples: currentConfig.leaveConfirmSamples,
+        leaveConfirmSeconds: currentConfig.leaveConfirmSeconds,
+        gpsAccuracyBadMeters: currentConfig.gpsAccuracyBadMeters,
+        sampleIntervalS: Map<String, int>.from(currentConfig.sampleIntervalS),
+        alarmVolume: alarmVolume,
+      ),
+    );
+  }
+
   /// ファイルピッカーからGeoJSONファイルを読み込みます。
   ///
   /// ファイルが正常に読み込まれた場合、状態マシンとエリアインデックスを更新します。

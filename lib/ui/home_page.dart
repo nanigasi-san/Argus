@@ -10,6 +10,7 @@ import '../app_links.dart';
 import '../geo/geo_model.dart';
 import '../geo/geojson_validation_messages.dart';
 import '../geo/geojson_validator.dart';
+import '../io/config.dart';
 import '../io/file_display_name.dart';
 import '../io/log_entry.dart';
 import '../state_machine/state.dart';
@@ -337,7 +338,7 @@ Future<void> _startMonitoringAfterAlarmCheck(
     return;
   }
   if (canStart) {
-    await controller.startMonitoring();
+    await _confirmAppAlarmVolumeAndStart(context, controller);
     return;
   }
 
@@ -357,10 +358,84 @@ Future<void> _startMonitoringAfterAlarmCheck(
         ],
       ),
     );
-    if (proceed == true && context.mounted) await controller.startMonitoring();
+    if (proceed == true && context.mounted) {
+      await _confirmAppAlarmVolumeAndStart(context, controller);
+    }
     return;
   }
   await _showAlarmVolumeGuidanceDialog(context, controller);
+}
+
+Future<void> _confirmAppAlarmVolumeAndStart(
+  BuildContext context,
+  AppController controller,
+) async {
+  final currentPercent =
+      ((controller.config?.alarmVolume ?? AppConfig.defaultAlarmVolume) * 100)
+          .round();
+  if (currentPercent >= 100) {
+    await controller.startMonitoring();
+    return;
+  }
+
+  final setToMax = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final theme = Theme.of(dialogContext);
+      return AlertDialog(
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '今の設定音量は$currentPercent%です。100%にしますか？',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              key: const Key('confirmFullVolumeYesButton'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+                textStyle: theme.textTheme.titleMedium?.copyWith(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              child: const Text('はい'),
+            ),
+            const SizedBox(height: 8),
+            Center(
+              child: TextButton(
+                key: const Key('confirmFullVolumeNoButton'),
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: theme.colorScheme.onSurfaceVariant,
+                  textStyle: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
+                ),
+                child: const Text('いいえ(動作テストでの利用)'),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+
+  if (setToMax == null || !context.mounted) {
+    return;
+  }
+  if (setToMax) {
+    await controller.updateAlarmVolume(AppConfig.maxAlarmVolume);
+    if (!context.mounted) {
+      return;
+    }
+  }
+  await controller.startMonitoring();
 }
 
 Future<void> _showAlarmVolumeGuidanceDialog(

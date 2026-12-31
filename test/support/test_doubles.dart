@@ -37,12 +37,19 @@ GeoModel createSquareModel() {
 class FakeFileManager extends FileManager {
   FakeFileManager({required this.config});
 
-  final AppConfig config;
+  AppConfig config;
+  final List<AppConfig> savedConfigs = <AppConfig>[];
 
   GeoModel get _model => createSquareModel();
 
   @override
   Future<AppConfig> readConfig() async => config;
+
+  @override
+  Future<void> saveConfig(AppConfig next) async {
+    config = next;
+    savedConfigs.add(next);
+  }
 
   Future<GeoModel?> pickAndLoadGeoJson() async => _model;
 
@@ -215,6 +222,7 @@ class RecordingSnoozeReminderClient implements SnoozeReminderClient {
 
 AppController buildTestController({
   bool hasGeoJson = false,
+  AppConfig? config,
   Notifier? notifier,
   StateSnapshot? snapshot,
   bool? developerMode,
@@ -227,9 +235,9 @@ AppController buildTestController({
   bool? isAndroid,
   bool? isIOS,
 }) {
-  final config = createTestConfig();
-  final stateMachine = StateMachine(config: config);
-  final fileManager = FakeFileManager(config: config);
+  final effectiveConfig = config ?? createTestConfig();
+  final stateMachine = StateMachine(config: effectiveConfig);
+  final fileManager = FakeFileManager(config: effectiveConfig);
   final controller = AppController(
     stateMachine: stateMachine,
     locationService: FakeLocationService(),
@@ -258,7 +266,7 @@ AppController buildTestController({
   }
 
   controller.debugSeed(
-    config: config,
+    config: effectiveConfig,
     geoJson: geoModel,
     areaIndex: areaIndex,
     snapshot: snapshot,

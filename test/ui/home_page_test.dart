@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'package:argus/app_controller.dart';
+import 'package:argus/io/config.dart';
 import 'package:argus/geo/geo_model.dart';
 import 'package:argus/io/log_entry.dart';
 import 'package:argus/platform/location_service.dart' show LocationFix;
@@ -1139,6 +1140,96 @@ void main() {
 
     expect(locationService.hasStarted, isTrue);
     expect(snoozeClient.calls, contains('prepareSnooze'));
+  });
+
+  testWidgets(
+      'starting with app alarm volume below 100% prompts and applies 100% on Yes',
+      (tester) async {
+    final config = AppConfig(
+      innerBufferM: 5,
+      leaveConfirmSamples: 1,
+      leaveConfirmSeconds: 1,
+      gpsAccuracyBadMeters: 50,
+      sampleIntervalS: const {'fast': 1},
+      alarmVolume: 0.5,
+    );
+    final controller = buildTestController(
+      hasGeoJson: true,
+      config: config,
+      permissionCoordinator: _GrantedPermissionCoordinator(),
+      isAndroid: false,
+      isIOS: false,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.waitStart,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+    final locationService = controller.locationService as FakeLocationService;
+    final fileManager = controller.fileManager as FakeFileManager;
+
+    await _pumpHome(tester, controller);
+    await _tapWaitStart(tester);
+    await tester.pumpAndSettle();
+
+    expect(locationService.hasStarted, isFalse);
+    expect(find.text('今の設定音量は50%です。100%にしますか？'), findsOneWidget);
+    final yesButton = find.byKey(const Key('confirmFullVolumeYesButton'));
+    final noButton = find.byKey(const Key('confirmFullVolumeNoButton'));
+    expect(yesButton, findsOneWidget);
+    expect(noButton, findsOneWidget);
+    expect(find.text('はい'), findsOneWidget);
+    expect(find.text('いいえ(動作テストでの利用)'), findsOneWidget);
+    expect(
+      tester.getSize(yesButton).height,
+      greaterThan(tester.getSize(noButton).height),
+    );
+
+    await tester.tap(yesButton);
+    await tester.pumpAndSettle();
+
+    expect(controller.config?.alarmVolume, 1.0);
+    expect(fileManager.savedConfigs.last.alarmVolume, 1.0);
+    expect(locationService.hasStarted, isTrue);
+  });
+
+  testWidgets(
+      'starting with app alarm volume below 100% keeps volume on No and starts',
+      (tester) async {
+    final config = AppConfig(
+      innerBufferM: 5,
+      leaveConfirmSamples: 1,
+      leaveConfirmSeconds: 1,
+      gpsAccuracyBadMeters: 50,
+      sampleIntervalS: const {'fast': 1},
+      alarmVolume: 0.3,
+    );
+    final controller = buildTestController(
+      hasGeoJson: true,
+      config: config,
+      permissionCoordinator: _GrantedPermissionCoordinator(),
+      isAndroid: false,
+      isIOS: false,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.waitStart,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+    final locationService = controller.locationService as FakeLocationService;
+    final fileManager = controller.fileManager as FakeFileManager;
+
+    await _pumpHome(tester, controller);
+    await _tapWaitStart(tester);
+    await tester.pumpAndSettle();
+
+    expect(find.text('今の設定音量は30%です。100%にしますか？'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('confirmFullVolumeNoButton')));
+    await tester.pumpAndSettle();
+
+    expect(controller.config?.alarmVolume, 0.3);
+    expect(fileManager.savedConfigs, isEmpty);
+    expect(locationService.hasStarted, isTrue);
   });
 
   testWidgets('sound settings failure shows snackbar', (tester) async {
