@@ -17,6 +17,8 @@ def discover(root):
 
 def render(files, target, root):
     lines = ["// Generated; do not edit.",
+             "import 'dart:convert';",
+             "import 'package:flutter/foundation.dart';",
              "import 'package:flutter_test/flutter_test.dart';",
              "import 'package:integration_test/integration_test.dart';"]
     for index, name in enumerate(files):
@@ -28,6 +30,10 @@ def render(files, target, root):
     # Register the integration driver's completion hook at the root, not in
     # the first suite group (which would report success before later suites).
     lines.append("  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();")
+    # Under xcodebuild XCTest, iOS enables UIAccessibility right after app
+    # launch. Wait briefly before the first test records its baseline
+    # SemanticsHandle count so the engine handle is not attributed to test #1.
+    lines.append("  setUpAll(() async { await Future<void>.delayed(const Duration(seconds: 2)); });")
     lines.append("  final counts = <String, int>{};")
     for index, name in enumerate(files):
         escaped = name.replace("'", "\\'").replace("$", "\\$")
@@ -36,7 +42,8 @@ def render(files, target, root):
                       f"    tearDownAll(() {{ counts['{escaped}'] = completed; }});",
                       f"    suite_{index}.main();", "  });"])
     lines.extend(["  tearDownAll(() {", "    binding.reportData ??= <String, dynamic>{};",
-                  "    binding.reportData!['e2eSuiteCounts'] = counts;", "  });"])
+                  "    binding.reportData!['e2eSuiteCounts'] = counts;",
+                  "    debugPrint('ARGUS_E2E_SUITE_COUNTS ${jsonEncode(counts)}');", "  });"])
     lines.append("}")
     return "\n".join(lines) + "\n"
 

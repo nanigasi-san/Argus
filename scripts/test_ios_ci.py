@@ -157,9 +157,17 @@ class SequentialPreparationTests(unittest.TestCase):
 
 
 class NativeTests(unittest.TestCase):
-    def run_native(self, summary=None, failing_action=None):
+    def run_native(self, summary=None, failing_action=None, include_e2e=True,
+                   e2e_stdout=None):
         if summary is None:
-            summary = {"totalTestCount": 4, "passedTests": 4, "failedTests": 0, "skippedTests": 0}
+            summary = {"totalTestCount": 5 if include_e2e else 4,
+                       "passedTests": 5 if include_e2e else 4,
+                       "failedTests": 0, "skippedTests": 0}
+        if e2e_stdout is None:
+            e2e_stdout = (
+                'ARGUS_E2E_SUITE_COUNTS {"integration_test/a_test.dart": 1}\n'
+                'ARGUS_E2E_SUMMARY_JSON {"test a": "success"}\n'
+            )
         commands = []
         events = []
 
@@ -179,29 +187,48 @@ class NativeTests(unittest.TestCase):
             events.append(action)
             if failing_action == action:
                 raise subprocess.CalledProcessError(7, command)
-            return subprocess.CompletedProcess(command, 0, json.dumps(summary))
+            if action == "test-without-building":
+                return subprocess.CompletedProcess(command, 0, e2e_stdout, "")
+            return subprocess.CompletedProcess(command, 0, json.dumps(summary), "")
 
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory)
+            e2e_target = report / "ci_all_suites.dart"
             with patch.object(native, "REPORT", report), \
                     patch.object(native, "DERIVED_DATA", report / "DerivedData"), \
+                    patch.object(native, "E2E_TARGET", str(e2e_target)), \
+                    patch.object(native.generate_e2e_entrypoint, "discover",
+                                 return_value=["integration_test/a_test.dart"]), \
+                    patch.object(native.generate_e2e_entrypoint, "render",
+                                 return_value="// generated\n"), \
                     patch.object(native.ios_simulator, "select_device", return_value="device"), \
                     patch.object(native.ios_simulator, "boot", side_effect=boot), \
                     patch.object(native.subprocess, "run", side_effect=execute):
                 if failing_action:
                     with self.assertRaises((subprocess.CalledProcessError, TimeoutError)):
-                        native.run_build()
+                        native.run_build(include_e2e=include_e2e)
                 else:
-                    native.run_build()
+                    native.run_build(include_e2e=include_e2e)
                     self.assertEqual(json.loads((report / "test-results.json").read_text()), summary)
+                    if include_e2e:
+                        e2e_report = json.loads((report / "e2e-results.json").read_text())
+                        self.assertEqual(e2e_report["totalDartTests"], 1)
+                        self.assertEqual(
+                            e2e_report["suiteCounts"],
+                            {"integration_test/a_test.dart": 1},
+                        )
         return commands, events
 
-    def test_builds_normal_app_and_all_native_tests_once_and_executes_same_products(self):
-        commands, events = self.run_native()
-        self.assertEqual(events, ["--config-only", "build-for-testing", "boot",
-                                  "test-without-building", "summary"])
+    def test_unified_run_builds_once_in_parallel_with_boot_and_runs_all_tests(self):
+        commands, events = self.run_native(include_e2e=True)
+        self.assertIn("boot", events)
+        self.assertEqual(
+            [e for e in events if e != "boot"],
+            ["--config-only", "build-for-testing", "test-without-building", "summary"],
+        )
+        self.assertLess(events.index("boot"), events.index("test-without-building"))
         self.assertIn("--config-only", commands[0])
-        self.assertIn("--target=lib/main.dart", commands[0])
+        self.assertIn("--dart-define=ARGUS_IOS_SIMULATOR=true", commands[0])
         self.assertEqual(commands[1][:2], ["xcodebuild", "build-for-testing"])
         self.assertEqual(commands[2][:2], ["xcodebuild", "test-without-building"])
         self.assertIn("platform=iOS Simulator,id=device", commands[1])
@@ -211,23 +238,38 @@ class NativeTests(unittest.TestCase):
                          commands[2][commands[2].index("-derivedDataPath") + 1])
         self.assertEqual(commands[2][commands[2].index("-parallel-testing-enabled") + 1], "NO")
 
+    def test_native_only_filters_to_native_runner_tests(self):
+        commands, _ = self.run_native(include_e2e=False)
+        self.assertIn("--target=lib/main.dart", commands[0])
+        self.assertIn("-only-testing:RunnerTests/RunnerTests", commands[2])
+
     def test_native_failure_at_each_step_prevents_every_later_step(self):
-        steps = ["--config-only", "build-for-testing", "boot", "test-without-building", "summary"]
-        for index, step in enumerate(steps):
+        for step in ("--config-only", "build-for-testing", "boot", "test-without-building", "summary"):
             with self.subTest(step=step):
                 _, events = self.run_native(failing_action=step)
-                self.assertEqual(events, steps[:index + 1])
+                self.assertIn(step, events)
+                if step in ("--config-only", "build-for-testing", "boot"):
+                    self.assertNotIn("test-without-building", events)
+                if step == "test-without-building":
+                    self.assertNotIn("summary", events)
 
     def test_empty_skipped_failed_or_incomplete_results_fail(self):
         summaries = [
             {"totalTestCount": 0, "passedTests": 0, "failedTests": 0, "skippedTests": 0},
-            {"totalTestCount": 4, "passedTests": 3, "failedTests": 0, "skippedTests": 1},
-            {"totalTestCount": 4, "passedTests": 3, "failedTests": 1, "skippedTests": 0},
-            {"totalTestCount": 4, "passedTests": 3, "failedTests": 0, "skippedTests": 0},
+            {"totalTestCount": 5, "passedTests": 4, "failedTests": 0, "skippedTests": 1},
+            {"totalTestCount": 5, "passedTests": 4, "failedTests": 1, "skippedTests": 0},
+            {"totalTestCount": 5, "passedTests": 4, "failedTests": 0, "skippedTests": 0},
         ]
         for summary in summaries:
             with self.subTest(summary=summary), self.assertRaises(ValueError):
                 self.run_native(summary=summary)
+
+    def test_missing_discovered_suite_in_e2e_summary_fails(self):
+        with self.assertRaises(ValueError):
+            self.run_native(
+                include_e2e=True,
+                e2e_stdout='ARGUS_E2E_SUMMARY_JSON {"test a": "success"}\n',
+            )
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ jobs:
     name: iOS Build
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -56,20 +56,20 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Build simulator app and run all native XCTest
+      - name: Build simulator app and run native XCTest + Flutter E2E
         run: |
           set -euo pipefail
           mkdir -p build/ios-native-tests
-          python3 scripts/run_with_timeout.py 1080 python3 scripts/run_ios_build.py \
+          python3 scripts/run_with_timeout.py 1200 python3 scripts/run_ios_build.py \
             2>&1 | tee build/ios-native-tests/run.log
 
-      - name: Write native test summary
+      - name: Write iOS CI summary
         if: always()
         run: |
           {
-            echo '## iOS native XCTest'
+            echo '## iOS Build (XCTest + Flutter E2E)'
             echo '```json'
-            for report in simulator-boot.json timings.json test-results.json; do
+            for report in simulator-boot.json timings.json test-results.json e2e-results.json; do
               if [ -f "build/ios-native-tests/$report" ]; then cat "build/ios-native-tests/$report"; fi
             done
             echo '```'
