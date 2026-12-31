@@ -99,6 +99,10 @@ void main() {
     final config = await AppConfig.loadDefault();
 
     expect(config.innerBufferM, 0);
+    expect(AppConfig.maxInnerBufferM, 100);
+    expect(config.gpsAccuracyBadMeters, 30);
+    expect(AppConfig.minGpsAccuracyBadMeters, 5);
+    expect(AppConfig.maxGpsAccuracyBadMeters, 50);
     expect(config.leaveConfirmSamples, greaterThan(0));
     expect(config.leaveConfirmSeconds, greaterThan(0));
     expect(config.sampleIntervalS, isNotEmpty);

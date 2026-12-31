@@ -454,7 +454,7 @@ void main() {
     await _pumpSettings(tester, controller);
     await _enterFieldText(tester, const Key('innerBufferField'), '0');
     await _enterFieldText(tester, const Key('pollingIntervalField'), '2');
-    await _enterFieldText(tester, const Key('gpsAccuracyField'), '55.5');
+    await _enterFieldText(tester, const Key('gpsAccuracyField'), '35.5');
     await _enterFieldText(tester, const Key('leaveConfirmSamplesField'), '4');
     await _enterFieldText(tester, const Key('leaveConfirmSecondsField'), '12');
     await _waitForAutoSave(tester);
@@ -463,7 +463,7 @@ void main() {
     expect(controller.savedConfig?.innerBufferM, 0);
     expect(controller.savedConfig?.alarmVolume, originalVolume);
     expect(controller.savedConfig?.effectiveFastSampleIntervalS, 2);
-    expect(controller.savedConfig?.gpsAccuracyBadMeters, 55.5);
+    expect(controller.savedConfig?.gpsAccuracyBadMeters, 35.5);
     expect(controller.savedConfig?.leaveConfirmSamples, 4);
     expect(controller.savedConfig?.leaveConfirmSeconds, 12);
   });

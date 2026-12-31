@@ -15,7 +15,7 @@ class AppConfig {
 
   static const defaultInnerBufferM = 0.0;
   static const minInnerBufferM = 0.0;
-  static const maxInnerBufferM = 300.0;
+  static const maxInnerBufferM = 100.0;
   static const currentConfigVersion = 2;
 
   static const defaultLeaveConfirmSamples = 3;
@@ -26,9 +26,9 @@ class AppConfig {
   static const minLeaveConfirmSeconds = 1;
   static const maxLeaveConfirmSeconds = 60;
 
-  static const defaultGpsAccuracyBadMeters = 40.0;
+  static const defaultGpsAccuracyBadMeters = 30.0;
   static const minGpsAccuracyBadMeters = 5.0;
-  static const maxGpsAccuracyBadMeters = 200.0;
+  static const maxGpsAccuracyBadMeters = 50.0;
 
   static const defaultFastSampleIntervalS = 3;
   static const minSampleIntervalS = 1;
