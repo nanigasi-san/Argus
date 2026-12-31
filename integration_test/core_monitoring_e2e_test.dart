@@ -262,12 +262,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('innerBufferField')), '50');
     FocusManager.instance.primaryFocus?.unfocus();
-    await tester.pumpAndSettle();
-    final save = find.byKey(const Key('saveSettingsButton'));
-    await tester.scrollUntilVisible(save, 300,
-        scrollable: find.byType(Scrollable).first);
-    await tester.pumpAndSettle();
-    await tester.tap(save.hitTestable());
+    await tester.pump(const Duration(milliseconds: 450));
     await tester.pumpAndSettle();
     expect(harness.controller.config!.innerBufferM, 50);
     expect(harness.location.lastStartConfig!.innerBufferM, 50);

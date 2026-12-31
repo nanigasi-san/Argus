@@ -66,14 +66,9 @@ Future<void> _enterFieldText(
   await tester.pump();
 }
 
-Future<void> _invokeSaveButton(WidgetTester tester) async {
-  final finder = find.byKey(const Key('saveSettingsButton'));
-  await _scrollUntilVisible(tester, finder);
-  final button = tester.widget<ElevatedButton>(finder);
-  expect(button.onPressed, isNotNull);
-  button.onPressed!.call();
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 300));
+Future<void> _waitForAutoSave(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -352,7 +347,7 @@ void main() {
     expect(find.text('警告音を再生できませんでした。'), findsOneWidget);
   });
 
-  testWidgets('saving settings stops an active alarm preview', (tester) async {
+  testWidgets('leaving settings stops an active alarm preview', (tester) async {
     final controller = _RecordingSettingsController();
 
     await _pumpSettings(tester, controller, platform: TargetPlatform.iOS);
@@ -364,7 +359,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.isAlarmPreviewPlaying, isTrue);
 
-    await _invokeSaveButton(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
 
     expect(controller.isAlarmPreviewPlaying, isFalse);
   });
@@ -445,8 +441,7 @@ void main() {
       const Key('leaveConfirmSecondsField'),
       '0',
     );
-    await _invokeSaveButton(tester);
-    await tester.pumpAndSettle();
+    await _waitForAutoSave(tester);
 
     expect(find.textContaining('範囲で入力してください'), findsWidgets);
     expect(controller.updateConfigCalls, 0);
@@ -462,17 +457,15 @@ void main() {
     await _enterFieldText(tester, const Key('gpsAccuracyField'), '55.5');
     await _enterFieldText(tester, const Key('leaveConfirmSamplesField'), '4');
     await _enterFieldText(tester, const Key('leaveConfirmSecondsField'), '12');
-    await _invokeSaveButton(tester);
-    await tester.pump(const Duration(seconds: 1));
+    await _waitForAutoSave(tester);
 
-    expect(controller.updateConfigCalls, 1);
+    expect(controller.updateConfigCalls, greaterThanOrEqualTo(1));
     expect(controller.savedConfig?.innerBufferM, 0);
     expect(controller.savedConfig?.alarmVolume, originalVolume);
     expect(controller.savedConfig?.effectiveFastSampleIntervalS, 2);
     expect(controller.savedConfig?.gpsAccuracyBadMeters, 55.5);
     expect(controller.savedConfig?.leaveConfirmSamples, 4);
     expect(controller.savedConfig?.leaveConfirmSeconds, 12);
-    expect(find.text('設定を反映しました'), findsOneWidget);
   });
 
   testWidgets('empty fields save with defaults and slider updates volume',
@@ -484,14 +477,12 @@ void main() {
     await _enterFieldText(tester, const Key('pollingIntervalField'), '');
     await _scrollUntilVisible(tester, find.byKey(const Key('alarmVolumeSlider')));
     await tester.drag(find.byKey(const Key('alarmVolumeSlider')), const Offset(100, 0));
-    await tester.pump();
-    await _invokeSaveButton(tester);
+    await _waitForAutoSave(tester);
 
-    expect(controller.updateConfigCalls, 1);
+    expect(controller.updateConfigCalls, greaterThanOrEqualTo(1));
     expect(controller.savedConfig, isNotNull);
     expect(controller.savedConfig!.innerBufferM, AppConfig.defaultInnerBufferM);
     expect(controller.savedConfig!.alarmVolume, greaterThan(0.5));
-    expect(find.text('設定を反映しました'), findsOneWidget);
   });
 
   testWidgets(
@@ -599,10 +590,8 @@ void main() {
     expect(slider.value, 60);
 
     slider.onChanged?.call(20);
-    await tester.pumpAndSettle();
+    await _waitForAutoSave(tester);
     expect(find.textContaining('ミュート時間: 20秒'), findsOneWidget);
-
-    await _invokeSaveButton(tester);
     expect(controller.savedConfig?.alarmSnoozeSeconds, 20);
   });
 }

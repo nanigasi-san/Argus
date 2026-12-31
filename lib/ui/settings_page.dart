@@ -27,6 +27,9 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _leaveConfirmSecondsController;
   double _alarmVolume = AppConfig.defaultAlarmVolume;
   int _alarmSnoozeSeconds = AppConfig.defaultAlarmSnoozeSeconds;
+  static const _autoSaveDebounce = Duration(milliseconds: 350);
+  Timer? _autoSaveTimer;
+  bool _hasPendingAutoSave = false;
   bool _isSaving = false;
   bool _isExportingLogs = false;
   bool _fieldsInitialized = false;
@@ -142,6 +145,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = null;
+    if (_hasPendingAutoSave) {
+      unawaited(_applySettings(fromDispose: true));
+    }
     final controller = _controller;
     if (controller != null && controller.isAlarmPreviewPlaying) {
       unawaited(controller.stopAlarmPreview());
@@ -152,6 +160,32 @@ class _SettingsPageState extends State<SettingsPage> {
     _leaveConfirmSamplesController.dispose();
     _leaveConfirmSecondsController.dispose();
     super.dispose();
+  }
+
+  void _scheduleAutoSave({bool immediate = false}) {
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = null;
+    _hasPendingAutoSave = true;
+    if (immediate) {
+      unawaited(_applySettings());
+      return;
+    }
+    _autoSaveTimer = Timer(_autoSaveDebounce, () {
+      _autoSaveTimer = null;
+      if (mounted) {
+        unawaited(_applySettings());
+      }
+    });
+  }
+
+  bool _configsEqual(AppConfig a, AppConfig b) {
+    return a.innerBufferM == b.innerBufferM &&
+        a.leaveConfirmSamples == b.leaveConfirmSamples &&
+        a.leaveConfirmSeconds == b.leaveConfirmSeconds &&
+        a.gpsAccuracyBadMeters == b.gpsAccuracyBadMeters &&
+        a.effectiveFastSampleIntervalS == b.effectiveFastSampleIntervalS &&
+        a.alarmVolume == b.alarmVolume &&
+        a.alarmSnoozeSeconds == b.alarmSnoozeSeconds;
   }
 
   Future<void> _toggleAlarmPreview(AppController controller) async {
@@ -171,101 +205,86 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Future<void> _applySettings() async {
-    if (!_formKey.currentState!.validate()) {
+  Future<void> _applySettings({bool fromDispose = false}) async {
+    if (_isSaving) {
+      _hasPendingAutoSave = true;
+      return;
+    }
+    _hasPendingAutoSave = false;
+
+    final formState = _formKey.currentState;
+    if (formState == null || !formState.validate()) {
       return;
     }
 
-    setState(() {
-      _isSaving = true;
-    });
+    final controller = _controller ??
+        (mounted ? Provider.of<AppController>(context, listen: false) : null);
+    final currentConfig = controller?.config;
+    if (controller == null || currentConfig == null) {
+      return;
+    }
 
+    final innerBuffer = _readDouble(
+      _innerBufferController,
+      _defaultConfig?.innerBufferM ?? AppConfig.defaultInnerBufferM,
+    );
+    final pollingInterval = _readInt(
+      _pollingIntervalController,
+      _defaultConfig?.sampleIntervalS['fast'] ??
+          AppConfig.defaultFastSampleIntervalS,
+    );
+    final gpsAccuracy = _readDouble(
+      _gpsAccuracyThresholdController,
+      _defaultConfig?.gpsAccuracyBadMeters ??
+          AppConfig.defaultGpsAccuracyBadMeters,
+    );
+    final leaveSamples = _readInt(
+      _leaveConfirmSamplesController,
+      _defaultConfig?.leaveConfirmSamples ??
+          AppConfig.defaultLeaveConfirmSamples,
+    );
+    final leaveSeconds = _readInt(
+      _leaveConfirmSecondsController,
+      _defaultConfig?.leaveConfirmSeconds ??
+          AppConfig.defaultLeaveConfirmSeconds,
+    );
+
+    final newConfig = AppConfig(
+      innerBufferM: innerBuffer,
+      leaveConfirmSamples: leaveSamples,
+      leaveConfirmSeconds: leaveSeconds,
+      gpsAccuracyBadMeters: gpsAccuracy,
+      sampleIntervalS: {
+        ...currentConfig.sampleIntervalS,
+        'fast': pollingInterval,
+      },
+      alarmVolume: _alarmVolume,
+      alarmSnoozeSeconds: _alarmSnoozeSeconds,
+    ).normalized();
+
+    if (_configsEqual(newConfig, currentConfig)) {
+      return;
+    }
+
+    _isSaving = true;
     try {
-      final controller = Provider.of<AppController>(context, listen: false);
-      final currentConfig = controller.config;
-      if (currentConfig == null) {
-        return;
-      }
-
-      if (controller.isAlarmPreviewPlaying) {
-        await controller.stopAlarmPreview();
-      }
-
-      // デフォルト値を取得（まだ読み込まれていない場合）
-      if (_defaultConfig == null) {
-        // coverage:ignore-start
-        try {
-          _defaultConfig = await AppConfig.loadDefault();
-        } catch (_) {
-          // Defensive fallback for asset loading failures after initial render.
-          _defaultConfig = null;
-        }
-        // coverage:ignore-end
-      }
-
-      final innerBuffer = _readDouble(
-        _innerBufferController,
-        _defaultConfig?.innerBufferM ?? AppConfig.defaultInnerBufferM,
-      );
-      final pollingInterval = _readInt(
-        _pollingIntervalController,
-        _defaultConfig?.sampleIntervalS['fast'] ??
-            AppConfig.defaultFastSampleIntervalS,
-      );
-      final gpsAccuracy = _readDouble(
-        _gpsAccuracyThresholdController,
-        _defaultConfig?.gpsAccuracyBadMeters ??
-            AppConfig.defaultGpsAccuracyBadMeters,
-      );
-      final leaveSamples = _readInt(
-        _leaveConfirmSamplesController,
-        _defaultConfig?.leaveConfirmSamples ??
-            AppConfig.defaultLeaveConfirmSamples,
-      );
-      final leaveSeconds = _readInt(
-        _leaveConfirmSecondsController,
-        _defaultConfig?.leaveConfirmSeconds ??
-            AppConfig.defaultLeaveConfirmSeconds,
-      );
-
-      final newConfig = AppConfig(
-        innerBufferM: innerBuffer,
-        leaveConfirmSamples: leaveSamples,
-        leaveConfirmSeconds: leaveSeconds,
-        gpsAccuracyBadMeters: gpsAccuracy,
-        sampleIntervalS: {
-          ...currentConfig.sampleIntervalS,
-          'fast': pollingInterval,
-        },
-        alarmVolume: _alarmVolume,
-        alarmSnoozeSeconds: _alarmSnoozeSeconds,
-      ).normalized();
-
       await controller.updateConfig(newConfig);
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('設定を反映しました'),
-          duration: Duration(seconds: 2),
-        ),
-      );
     } catch (e) {
       // coverage:ignore-start
       // Controller save failures depend on injected storage/platform failures.
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('設定の反映に失敗しました: $e'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      if (!fromDispose && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('設定の反映に失敗しました: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
       // coverage:ignore-end
     } finally {
-      if (mounted) {
-        setState(() {
-          _isSaving = false;
-        });
+      _isSaving = false;
+      if (!fromDispose && mounted && _hasPendingAutoSave) {
+        unawaited(_applySettings());
       }
     }
   }
@@ -324,6 +343,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       TextFormField(
                         key: const Key('innerBufferField'),
                         controller: _innerBufferController,
+                        onChanged: (_) => _scheduleAutoSave(),
                         decoration: InputDecoration(
                           labelText: '境界バッファ距離',
                           floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -362,6 +382,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       TextFormField(
                         key: const Key('pollingIntervalField'),
                         controller: _pollingIntervalController,
+                        onChanged: (_) => _scheduleAutoSave(),
                         decoration: InputDecoration(
                           labelText: 'GPS取得間隔',
                           floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -392,6 +413,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       TextFormField(
                         key: const Key('gpsAccuracyField'),
                         controller: _gpsAccuracyThresholdController,
+                        onChanged: (_) => _scheduleAutoSave(),
                         decoration: InputDecoration(
                           labelText: 'GPS精度しきい値',
                           floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -426,6 +448,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       TextFormField(
                         key: const Key('leaveConfirmSamplesField'),
                         controller: _leaveConfirmSamplesController,
+                        onChanged: (_) => _scheduleAutoSave(),
                         decoration: InputDecoration(
                           labelText: '離脱確定サンプル数',
                           floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -456,6 +479,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       TextFormField(
                         key: const Key('leaveConfirmSecondsField'),
                         controller: _leaveConfirmSecondsController,
+                        onChanged: (_) => _scheduleAutoSave(),
                         decoration: InputDecoration(
                           labelText: '離脱確定秒数',
                           floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -502,7 +526,10 @@ class _SettingsPageState extends State<SettingsPage> {
                               setState(() {
                                 _alarmVolume = value;
                               });
+                              _scheduleAutoSave();
                             },
+                            onChangeEnd: (_) =>
+                                _scheduleAutoSave(immediate: true),
                           ),
                           Text(
                             '音量: ${(_alarmVolume * 100).round()}% (デフォルト: 100%)',
@@ -560,7 +587,10 @@ class _SettingsPageState extends State<SettingsPage> {
                               setState(() {
                                 _alarmSnoozeSeconds = value.round();
                               });
+                              _scheduleAutoSave();
                             },
+                            onChangeEnd: (_) =>
+                                _scheduleAutoSave(immediate: true),
                           ),
                           Text(
                             'ミュート時間: $_alarmSnoozeSeconds秒 (デフォルト: ${AppConfig.defaultAlarmSnoozeSeconds}秒 / 10秒刻み)',
@@ -568,22 +598,10 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 24),
-                      ElevatedButton(
-                        key: const Key('saveSettingsButton'),
-                        onPressed: _isSaving ? null : _applySettings,
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                        ),
-                        child: _isSaving
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Text('設定を反映'),
+                      const SizedBox(height: 16),
+                      Text(
+                        '変更した設定は自動で保存・反映されます。',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 16),
                       const Divider(),
