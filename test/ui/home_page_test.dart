@@ -183,6 +183,8 @@ void main() {
     );
 
     await _pumpHome(tester, outerController);
+    final ring = find.byKey(const Key('finish-race-ring'));
+    final outerSize = tester.getSize(ring);
     expect(find.text('1分間音を停止する'), findsOneWidget);
 
     final innerController = buildTestController(
@@ -197,6 +199,7 @@ void main() {
     );
 
     await _pumpHome(tester, innerController);
+    expect(tester.getSize(ring), outerSize);
     expect(find.text('1分間音を停止する'), findsNothing);
   });
 

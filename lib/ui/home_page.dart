@@ -1137,12 +1137,12 @@ class _LargeStatusDisplay extends StatelessWidget {
     final statusText = _statusText(status);
     final statusCode = _statusCode(status);
     final screenSize = MediaQuery.of(context).size;
-    final widthBased = screenSize.shortestSide * (showCompass ? 0.65 : 0.72);
+    final widthBased = screenSize.shortestSide * 0.72;
     final heightBased =
         (availableHeight != null && availableHeight!.isFinite)
-            ? availableHeight! * (showCompass ? 0.34 : 0.42)
+            ? availableHeight! * 0.42
             : widthBased;
-    final minCircleSize = showCompass ? 170.0 : 180.0;
+    const minCircleSize = 180.0;
     final maxCircleSize = math.max(minCircleSize, screenSize.shortestSide * 0.9);
     final circleSize = math
         .min(widthBased, heightBased)
@@ -1310,7 +1310,7 @@ class _LargeStatusDisplay extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: EdgeInsets.all(circleSize * 0.17),
+          padding: EdgeInsets.symmetric(vertical: circleSize * 0.17),
           child: circleWidget,
         ),
         ValueListenableBuilder<CompassState>(
