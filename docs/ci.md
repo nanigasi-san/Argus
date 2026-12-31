@@ -7,9 +7,8 @@
 | Flutter Tests | `.github/workflows/flutter_tests.yml` | 静的解析、unit/widgetテスト、カバレッジ |
 | Garmin Tests | `.github/workflows/garmin_tests.yml` | Connect IQ SDK 9.2.0でfr55通常ビルドと全Monkey C Simulatorテスト |
 | Android Build | `.github/workflows/android_build.yml` | 本番エントリーポイントのrelease AAB生成 |
-| iOS Build | `.github/workflows/ios_build.yml` | Simulator向けビルド、native XCTest（Dartテスト・解析はFlutter Testsに集約） |
+| iOS Build | `.github/workflows/ios_build.yml` | Simulator向けビルド、native XCTest（`RunnerTests`）、および全共通iOS E2E（`FlutterIntegrationTests`） |
 | Android E2E | `.github/workflows/android_e2e.yml` | Android Emulator上の全共通E2E |
-| iOS E2E | `.github/workflows/ios_e2e.yml` | iOS Simulator上の全共通E2E |
 | Android Release | `.github/workflows/android_release.yml` | main CI 成功確認、署名AAB生成、Google Play production への公開要求 |
 
 テスト・ビルド・E2EはPRとmain pushで実行する。
@@ -17,7 +16,7 @@ Flutterを使う検証ワークフローは、Android Releaseと同じFlutter 3.
 Android Build・iOS Buildと両E2E、Garmin Testsは手動実行にも対応する。
 Android Release はバージョンタグの push のみで起動する。
 
-iOS はGitHub ActionsのCDを使用しない。5つの必須チェックが対象 SHA で成功した後、
+iOS はGitHub ActionsのCDを使用しない。4つの必須チェックが対象 SHA で成功した後、
 Mac上で `argus-ios-release` スキルを使って署名ビルド・upload・審査提出を実行し、
 承認後は自動公開する。手順は [iOS リリース運用](ios_release_cd.md) にまとめる。
 
@@ -30,13 +29,12 @@ release向けDartコンパイル、ネイティブコードとリソース、AAB
 ## mainへのマージ条件
 
 GitHubの [protect-mainルールセット](https://github.com/nanigasi-san/Argus/rules/9448222)
-により、mainへの変更はPR経由とし、次の5チェックを必須にしている。
+により、mainへの変更はPR経由とし、次の4チェックを必須にしている。
 
 - `Flutter Tests`
 - `Android Build`
-- `iOS Build`
+- `iOS Build`（native XCTest + 全共通iOS E2Eを1ジョブで実行）
 - `Android E2E`
-- `iOS E2E`
 
 チェックの提供元はGitHub Actionsに固定している。
 最新のPR更新に対して必須チェックが満たされるまでマージできず、
@@ -60,7 +58,7 @@ Ready for reviewにしたタイミングで起動してランナー消費を抑�
 診断用Artifact（ログ・`.xcresult`・スクリーンショット）は失敗時と手動実行時のみ保存し、
 保持期間を7日間に短縮している。
 
-6つの検証ワークフローに `concurrency` と `cancel-in-progress: true` を設定し、
+5つの検証ワークフローに `concurrency` と `cancel-in-progress: true` を設定し、
 同じワークフロー・同じブランチの新しい実行が始まると古い実行をキャンセルする。
 `Android Release` はアプリ単位で配信を直列化し、進行中の配信をキャンセルしない。
 これは古い実行の重複を抑える設定であり、マージを制限する必須チェック設定とは
@@ -93,7 +91,7 @@ SDKの`monkeydo`は全成功でも終了コード1を返す場合があるため
 ログ・PRG・検出一覧・`test-results.json`は`garmin-tests-fr55` Artifactに14日間保存する。
 
 これは時計側ロジックのSimulator検証であり、実時計のBLE・GPS・音・振動や
-全登録機種の表示確認は別途必要。mainの必須5チェックや配信ゲートの設定は
+全登録機種の表示確認は別途必要。mainの必須4チェックや配信ゲートの設定は
 変更しておらず、Garmin Testsは追加のPRチェックとして実行する。
 
 ## iOS E2Eの診断ログと時間制限
@@ -112,44 +110,29 @@ macOS での Android 仮想端末の構成と全件実行コマンドは
 登録し、最初のgroupだけで成功が返ることを防ぐ。
 WindowsのPowerShellスクリプトは従来のファイル別全件実行を維持する。
 
-`scripts/run_ios_e2e.sh` は `scripts/run_ios_e2e.py` を呼び出し、全件用の
-Simulatorアプリを一度ビルド・インストールする。Dartを停止した状態で起動し、
-起動開始時刻以降の保存ログを `log show --style json` で読み直す。
-今回起動したPIDのVM Service URLを取得し、`flutter drive --use-existing-app`
-で接続する。起動とライブのログ監視の競合でURL通知を取り逃がす問題を避ける。
-以前のPIDや起動開始前のURLを使用せず、URL取得は120秒、各ログ取得は最大15秒に
-制限する。アプリ起動・テストを再試行して失敗を隠す処理は行わない。
-ビルド・起動・`flutter drive --verbose` のログと結果を `build/e2e/ios/` に保存する。
-30秒ごとに経過時間を出力し、全件実行の制限は900秒とする。
-ローカルで変更する場合は `E2E_IOS_SUITE_TIMEOUT_SECONDS` を指定する。
-時間超過は終了コード124の失敗として記録し、子プロセスも終了する。
-失敗を成功扱いせず、全件の登録と実行を維持する。
+`scripts/run_ios_build.py`（およびローカル用ラッパー `scripts/run_ios_e2e.sh`）は、
+全件用の Simulator アプリを一度ビルドし、`xcodebuild test-without-building` で
+ネイティブ XCTest（`RunnerTests`）と全 Flutter E2E（`FlutterIntegrationTests`）を
+1回の起動で一括実行する。`flutter drive` や保存ログからの VM Service URL ポーリングは
+廃止し、XCTest ランナー経由で `IntegrationTestPlugin` の結果とスクリーンショット（`XCTAttachment`）を
+`.xcresult` に直接収集する。
 
-CIでは `E2E_IOS_BOOT_SIMULATOR=true` により、全件用アプリのビルド成功後に
-Simulatorを起動する。`simctl bootstatus -b` の成功を確認してから
-インストール、アプリ起動、保存ログのURL取得、driver接続へ順番に進む。
-各処理の終了・成功を必ず待ち、ビルドとSimulator起動を重ねない。
-ビルド出力の形式には依存しない。ローカルで起動済み端末を
-指定する従来のコマンドも維持する。
-両iOSワークフローでは最初に `sudo xcodebuild -runFirstLaunch` を実行し、
-`xcodebuild -checkFirstLaunchStatus` の成功後にFlutter設定と端末操作へ進む。
+CI では全件用アプリのビルド完了後に Simulator を起動する（3コアの macOS ランナーで
+並列ビルドと初回 `Data Migration` が CPU/I/O を奪い合うのを防ぐため）。
+`simctl bootstatus -b` の成功を確認してから `xcodebuild test-without-building` に進み、
+全体は子プロセス終了付き watchdog で 1200秒 に制限する（ワークフロー上限は 30分）。
+結果 Bundle を `xcresulttool` で検証し、さらに `suites.txt` で検出した全 E2E ファイルの
+完了件数（`ARGUS_E2E_SUITE_COUNTS`）と全テスト結果（`ARGUS_E2E_SUMMARY_JSON`）の
+一致を確認して、0件・失敗・スキップ・未実行スイートを失敗とする。
+起動時間・ビルド時間・テスト時間・全件結果・ログ・`.xcresult` は
+失敗時・手動実行時に `ios-native-test-results` Artifact として 7日間保存する。
+
+iOS ワークフローでは最初に `sudo xcodebuild -runFirstLaunch` を実行し、
+`xcodebuild -checkFirstLaunchStatus` の成功後に Flutter 設定と端末操作へ進む。
 これは[Appleが案内するXcode必須コンポーネントの準備](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components)である。
-Simulatorの初期端末取得には300秒、その後の状態取得には120秒、
-起動待ちには420秒の余裕を持たせる。
-端末の起動完了を待ってからGUIを開き、初回GUI起動には最大120秒を確保する。
-起動後の診断画像を最大30秒で取得する。
-画像取得は診断用途であり、取得失敗だけでテストを中断しない。
-起動時間は `simulator-boot.json`、ビルドと起動待ちの時間は
-`build-timing.json` に記録する。
-両iOSワークフローはSimulatorアプリも明示的に起動する。
-終了時のアプリ・インストールサービスのログ取得と
-スクリーンショット取得にも時間制限を設け、診断処理自体の停止を防ぐ。
-起動情報は `launch.json`、接続URLは `vm-service-uri.txt`、取得した保存ログは
-`vm-service-log.json` に保存する。終了時の診断取得後にアプリを停止する。
-結果・詳細ログ・スクリーンショットは `ios-e2e-diagnostics` Artifactに
-14日間保存する。コマンドの時間制限・キャンセル処理の回帰テストは
-`Flutter Tests` で実行する。保存済み通知の回収、古い起動情報の除外、
-URL取得の時間制限、接続不能時の中断、driver失敗の保持もPythonテストで検証する。
+Simulator の初期端末取得には 300秒、その後の状態取得には 120秒、起動待ちには 420秒の余裕を持たせる。
+端末の起動完了を待ってから GUI を開き、初回 GUI 起動には最大 120秒を確保する。
+起動後の診断画像を最大 30秒で取得する（取得失敗だけでテストを中断しない）。
 
 ## キャッシュと重複削減
 
@@ -181,16 +164,16 @@ Flutterの通常ビルドと同じ設定にする。コンパイル・解析警�
 短いnative XCTestのためだけに別のSimulatorを複製・起動する待ち時間を避けるため、
 テストの並列実行を無効にする。テストの除外や自動再試行は行わない。
 結果Bundleを `xcresulttool` で読み、0件・失敗・スキップ・完了件数不足を失敗とする。
-全体は子プロセス終了付きwatchdogで1080秒に制限する（WFの上限は従来の20分）。
+全体は子プロセス終了付きwatchdogで1200秒に制限する（WFの上限は30分）。
 起動時間・ビルド時間・テスト時間・全件結果・ログ・`.xcresult` は
-`ios-native-test-results` Artifactに14日間保存する。
-前ステップの成功待ち、ビルド・起動失敗時の中断、通常入口と全テストの単一ビルド、
-不完全な結果の検出もPython回帰テストで検証する。
-5つの必須チェック、Android release AAB、全E2Eシナリオは削減しない。
+失敗時・手動実行時に `ios-native-test-results` Artifactに7日間保存する。
+前ステップの成功待ち、ビルド・起動失敗時の中断、全テストの単一ビルド、
+不完全な結果や未実行スイートの検出もPython回帰テストで検証する。
+4つの必須チェック、Android release AAB、全E2Eシナリオは削減しない。
 PRとmain pushの実行条件も変更しない。
 
 ## モバイル CD の保護
 
-Android / iOS の配信は main 反映と5つの必須 main CI 成功後のみ開始する。
+Android / iOS の配信は main 反映と4つの必須 main CI 成功後のみ開始する。
 タグ作成者制限・Secrets の保存先・再実行と公開条件は [配信セキュリティ](mobile_release_security.md)、
 [Android リリース](release.md)、[iOS リリース](ios_release_cd.md)を参照。

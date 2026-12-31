@@ -1,7 +1,6 @@
 """Regression tests for sequential preparation and complete native test results."""
 import json
 from pathlib import Path
-import plistlib
 import subprocess
 import tempfile
 import unittest
@@ -9,7 +8,6 @@ from unittest.mock import patch
 
 import ios_simulator
 import run_ios_build as native
-import run_ios_e2e as e2e
 
 
 class SimulatorTests(unittest.TestCase):
@@ -79,81 +77,6 @@ class SimulatorTests(unittest.TestCase):
 
     def test_missing_simulator_gui_does_not_block_xctest(self):
         self.run_boot(gui_failure=True)
-
-    def test_install_retries_once_after_timeout(self):
-        attempts = []
-
-        def flaky_install(command, **kwargs):
-            attempts.append((command, kwargs))
-            if len(attempts) == 1:
-                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-            return subprocess.CompletedProcess(command, 0)
-
-        with patch.object(e2e.subprocess, "run", side_effect=flaky_install):
-            e2e.install_app("device", Path("Runner.app"))
-
-        self.assertEqual(len(attempts), 2)
-        self.assertEqual(attempts[0][1], {"check": True, "timeout": 90})
-
-
-class SequentialPreparationTests(unittest.TestCase):
-    def run_e2e(self, failure=None, boot_simulator=True):
-        events = []
-
-        def boot(*args):
-            events.append("boot")
-            if failure == "boot":
-                raise TimeoutError("boot failed")
-
-        def execute(command, **kwargs):
-            if command[:2] == ["flutter", "build"]:
-                action = "build"
-            elif command[:3] == ["xcrun", "simctl", "install"]:
-                action = "install"
-            elif command[:3] == ["xcrun", "simctl", "launch"]:
-                action = "launch"
-            else:
-                action = "drive"
-            events.append(action)
-            if failure == action:
-                raise subprocess.CalledProcessError(7, command)
-            return subprocess.CompletedProcess(command, 0, "com.argus: 123\n")
-
-        def vm_uri(*args):
-            events.append("uri")
-            if failure == "uri":
-                raise TimeoutError("VM Service unavailable")
-            return "http://127.0.0.1:123/a/"
-
-        with tempfile.TemporaryDirectory() as directory:
-            report = Path(directory)
-            app = report / "Runner.app"
-            app.mkdir()
-            with (app / "Info.plist").open("wb") as file:
-                plistlib.dump({"CFBundleIdentifier": "com.argus", "CFBundleExecutable": "Runner"}, file)
-            with patch.object(e2e, "APP", app), \
-                    patch.object(e2e.ios_simulator, "boot", side_effect=boot), \
-                    patch.object(e2e.subprocess, "run", side_effect=execute), \
-                    patch.object(e2e, "wait_for_vm_service", side_effect=vm_uri):
-                if failure:
-                    with self.assertRaises((subprocess.CalledProcessError, TimeoutError)):
-                        e2e.run_e2e("device", report, boot_simulator=boot_simulator)
-                else:
-                    self.assertEqual(e2e.run_e2e("device", report, boot_simulator=boot_simulator), 0)
-        return events
-
-    def test_e2e_completes_build_then_boot_then_install_launch_uri_and_drive(self):
-        self.assertEqual(self.run_e2e(), ["build", "boot", "install", "launch", "uri", "drive"])
-
-    def test_e2e_failure_at_each_step_prevents_every_later_step(self):
-        steps = ["build", "boot", "install", "launch", "uri", "drive"]
-        for index, step in enumerate(steps):
-            with self.subTest(step=step):
-                self.assertEqual(self.run_e2e(failure=step), steps[:index + 1])
-
-    def test_local_e2e_keeps_already_running_device(self):
-        self.assertEqual(self.run_e2e(boot_simulator=False),
-                         ["build", "install", "launch", "uri", "drive"])
 
 
 class NativeTests(unittest.TestCase):

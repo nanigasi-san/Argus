@@ -44,12 +44,13 @@ Core E2Eの状態は、各位置投入後にControllerのsnapshot、Notifierのb
 Homeの状態表示が一致することを確認する。
 警告は本物のNotifierが動作させる通知・音・振動のテスト実装で観測する。
 
-iOSでも `.github/workflows/ios_e2e.yml` によりUI smoke・Core monitoring・
-コンパスの全suiteをPR / main push / 手動で実行する。
-macOS上でiPhone Simulatorを起動し、`scripts/run_ios_e2e.sh` が全E2Eを
-再帰検出する。コンパスの方位はDartから注入し、磁気センサーは使わない。
-native GPSの任意モードは通常CIの対象外。診断情報は
-`ios-e2e-diagnostics` Artifactとして14日間保存する。
+iOSでも `.github/workflows/ios_build.yml`（`iOS Build`）によりネイティブ XCTest と
+UI smoke・Core monitoring・コンパスの全suiteをPR / main push / 手動で1ジョブ実行する。
+macOS上でiPhone Simulatorを起動し、`scripts/run_ios_build.py`（ローカルでは
+`scripts/run_ios_e2e.sh` からも同一経路で実行可）が全E2Eを再帰検出して
+`xcodebuild test-without-building` で一括実行する。コンパスの方位はDartから注入し、
+磁気センサーは使わない。native GPSの任意モードは通常CIの対象外。診断情報は
+失敗時・手動実行時に `ios-native-test-results` Artifactとして7日間保存する。
 
 ## 2. Core E2Eの共通準備
 

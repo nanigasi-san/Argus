@@ -7,7 +7,7 @@ Appleの承認後に自動公開する。段階的公開は使用しない。
 ## 手順
 
 1. `docs/app_store/releases/<version>/ja-JP.txt` と `review_notes.md` をmainへ反映する。
-2. 対象main SHAで5つの必須CIが成功していることを確認する。
+2. 対象main SHAで4つの必須CI（`Flutter Tests` / `Android Build` / `iOS Build` / `Android E2E`）が成功していることを確認する。
 3. タグとmain SHAの一致、App Store Connectの既存version/buildと提出状態を確認する。
 4. `argus-ios-release` スキルで未使用build番号を選び、署名IPAを生成・検証する。
 5. IPAをApp Store Connectへuploadし、処理完了後に対象buildをversionへ紐付ける。

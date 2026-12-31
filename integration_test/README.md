@@ -84,25 +84,25 @@ iOSでは、単一「続ける」ボタンの位置情報説明画面と、設�
 bash scripts/run_ios_e2e.sh <ios-simulator-id>
 ```
 
-iOSの全件実行は一度ビルドしたアプリを停止状態で起動し、今回のPIDの
-VM Service URLを保存ログから取得してdriverへ接続します。URL取得は120秒、
-ビルドからテスト完了までの全体は900秒に制限します。
-起動情報・接続URL・保存ログは `build/e2e/ios/` に記録します。
+iOSの全件実行は `scripts/run_ios_build.py` を通じて一度ビルドしたアプリ上で
+`xcodebuild test-without-building` を実行し、ネイティブ XCTest（`RunnerTests`）と
+全 Flutter E2E（`FlutterIntegrationTests`）を一括で検証します。
+全体は 1200秒 に制限し、実行ログ・結果・`.xcresult`（スクリーンショット添付含む）は
+`build/ios-native-tests/` に記録します。
 
-`.github/workflows/ios_e2e.yml` はPR・main push・手動実行時に標準の
+`.github/workflows/ios_build.yml`（`iOS Build`）はPR・main push・手動実行時に標準の
 `macos-latest` runnerで利用可能なiPhone Simulatorを起動し、このスクリプトを
 実行します。`integration_test/` と、存在する場合は `e2e/` の全
-`*_test.dart` を再帰的に検出します。失敗しても残りのsuiteを続行し、
-1件でも失敗すれば `iOS E2E` チェックを失敗にします。
+`*_test.dart` を再帰的に検出します。1件でも失敗または未実行のsuiteがあれば
+`iOS Build` チェックを失敗にします。
 
 仮想方位はDartサービスへ注入するため、Simulatorの磁気センサーは不要です。
 OS固有の任意モード `SIMULATOR_GPS=true` はCIでは有効にしません。
 実センサー・OS権限ダイアログ・実通知／警告音は引き続き別途実機確認します。
 
-Artifact `ios-e2e-diagnostics` は成功・失敗とも14日間保存します。
-スクリーンショットは `build/integration_test/screenshots/`、suiteログ・結果・
-Flutter/Xcodeバージョン・Simulator情報・Runnerログ・最終画面は
-`build/e2e/ios/` に保存し、実行結果はStep Summaryにも表示します。
+Artifact `ios-native-test-results` は失敗時・手動実行時に7日間保存します。
+実行ログ・`timings.json`・`test-results.json`・`e2e-results.json`・`.xcresult` は
+`build/ios-native-tests/` に保存し、実行結果はStep Summaryにも表示します。
 
 ## Compass navigation E2E
 
@@ -219,7 +219,7 @@ Step SummaryにもAPI level、Flutter version、実行suite、成否を表示し
 実行ファイル一覧は `build/e2e/suites.txt` に保存します。
 PRの必須チェックにする場合のチェック名は `Android E2E` です。
 PR提出前にローカルで全件を成功させるルールを `AGENTS.md` に記載しています。
-`Flutter Tests`、`Android Build`、`iOS Build`、`iOS E2E`、`Android Release` は独立して動作します。
+`Flutter Tests`、`Android Build`、`iOS Build`（native XCTest + iOS E2E統合）、`Android E2E`、`Android Release` は独立して動作します。
 
 ### Platform E2Eの残る範囲
 
