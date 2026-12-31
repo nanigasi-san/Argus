@@ -104,5 +104,32 @@ void main() {
       expect(lockfile, isNot(contains('vibration_platform_interface')));
       expect(lockfile, isNot(contains('name: vibration')));
     });
+
+    test(
+        'uses a clean white native launch screen so Flutter animated splash displays cleanly',
+        () {
+      final launchBg =
+          File('android/app/src/main/res/drawable/launch_background.xml')
+              .readAsStringSync();
+      final launchBgV21 =
+          File('android/app/src/main/res/drawable-v21/launch_background.xml')
+              .readAsStringSync();
+      final stylesV31 =
+          File('android/app/src/main/res/values-v31/styles.xml')
+              .readAsStringSync();
+      final stylesNightV31 =
+          File('android/app/src/main/res/values-night-v31/styles.xml')
+              .readAsStringSync();
+      final transparentDrawable =
+          File('android/app/src/main/res/drawable/splash_transparent.xml');
+
+      expect(launchBg, contains('@android:color/white'));
+      expect(launchBg, isNot(contains('launch_logo')));
+      expect(launchBgV21, contains('@android:color/white'));
+      expect(launchBgV21, isNot(contains('launch_logo')));
+      expect(stylesV31, contains('@drawable/splash_transparent'));
+      expect(stylesNightV31, contains('@drawable/splash_transparent'));
+      expect(transparentDrawable.existsSync(), isTrue);
+    });
   });
 }

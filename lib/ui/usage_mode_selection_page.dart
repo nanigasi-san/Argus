@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../app_controller.dart';
 import '../theme/app_palette.dart';
 import 'garmin_transfer_page.dart';
 import 'home_page.dart';
@@ -11,7 +13,9 @@ const _modeAccentBlue = AppPalette.accent;
 /// The entry screen only selects a destination; monitoring and transfer keep
 /// using their existing pages and shared AppController.
 class UsageModeSelectionPage extends StatefulWidget {
-  const UsageModeSelectionPage({super.key});
+  const UsageModeSelectionPage({super.key, this.recommendIOS26});
+
+  final bool? recommendIOS26;
 
   @override
   State<UsageModeSelectionPage> createState() => _UsageModeSelectionPageState();
@@ -33,16 +37,22 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final recommendIOS26 = widget.recommendIOS26 ??
+        context.select<AppController, bool>(
+          (controller) => controller.recommendIOS26,
+        );
     return Scaffold(
       backgroundColor: colors.surface,
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 440,
+                  minHeight: constraints.maxHeight,
+                ),
+                child: IntrinsicHeight(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 28, 20, 28),
                     child: Column(
@@ -55,7 +65,7 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
                             letterSpacing: 1.5,
                           ),
                         ),
-                        const SizedBox(height: 54),
+                        const SizedBox(height: 32),
                         Text(
                           'どちらで利用しますか？',
                           textAlign: TextAlign.center,
@@ -74,6 +84,16 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
                             height: 1.5,
                           ),
                         ),
+                        if (recommendIOS26) ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            'iOS 26以上を推奨します。現在のiOSでは、1分間停止後に画面ロック中や消音時に警告音が鳴らない場合があります。',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colors.error,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 34),
                         _ModeChoiceCard(
                           key: const Key('phoneModeChoice'),
@@ -91,7 +111,8 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
                           selected: _selectedMode == _UsageMode.garmin,
                           icon: Icons.watch_outlined,
                           title: 'GARMINだけで利用\n（試験機能）',
-                          description: 'スマホからGARMINへ\n境界データを送信します。',
+                          description:
+                              '時計用ARGUS Data Fieldを導入し、\nスマホから境界データを送信します。',
                           onTap: () => setState(
                             () => _selectedMode = _UsageMode.garmin,
                           ),
@@ -122,7 +143,7 @@ class _UsageModeSelectionPageState extends State<UsageModeSelectionPage> {
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

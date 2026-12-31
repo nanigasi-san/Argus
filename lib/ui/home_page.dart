@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -8,7 +10,7 @@ import '../app_links.dart';
 import '../geo/geo_model.dart';
 import '../geo/geojson_validation_messages.dart';
 import '../geo/geojson_validator.dart';
-import '../garmin/garmin_course_validator.dart';
+import '../io/config.dart';
 import '../io/file_display_name.dart';
 import '../io/log_entry.dart';
 import '../state_machine/state.dart';
@@ -17,7 +19,6 @@ import 'compass_navigation_card.dart';
 import 'monitoring_permission_card.dart';
 import 'qr_generator_page.dart';
 import 'qr_scanner_page.dart';
-import 'garmin_transfer_page.dart';
 import 'settings_page.dart';
 
 enum _LoadFileAction {
@@ -33,24 +34,25 @@ class HomePage extends StatelessWidget {
     return Consumer<AppController>(
       builder: (context, controller, _) {
         final snapshot = controller.snapshot;
-        final isIOS = Theme.of(context).platform == TargetPlatform.iOS;
         final showNav = controller.developerMode ||
             (snapshot.status == LocationStateStatus.outer &&
                 controller.navigationEnabled);
-        // エラーはSnackbarで出して自動フェード
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          final msg = controller.lastErrorMessage;
-          if (msg != null && context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(msg),
-                behavior: SnackBarBehavior.floating,
-                duration: const Duration(seconds: 4),
-              ),
-            );
-            controller.clearError();
-          }
-        });
+        // エラーはSnackbarで出して自動フェード（エラーがあるときのみコールバック登録）
+        if (controller.lastErrorMessage != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final msg = controller.lastErrorMessage;
+            if (msg != null && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(msg),
+                  behavior: SnackBarBehavior.floating,
+                  duration: const Duration(seconds: 4),
+                ),
+              );
+              controller.clearError();
+            }
+          });
+        }
 
         final permissionCard = controller.shouldShowPermissionSetupCard
             ? MonitoringPermissionCard(
@@ -61,9 +63,10 @@ class HomePage extends StatelessWidget {
                 onRequestNotifications:
                     controller.requestNotificationPermission,
                 onRefresh: controller.refreshMonitoringPermissionState,
-                onOpenSettings: isIOS
-                    ? () => _openPermissionSettings(context, controller)
-                    : null,
+                onOpenSettings: () =>
+                    _openPermissionSettings(context, controller),
+                onOpenLocationSettings: () =>
+                    _openLocationSettings(context, controller),
               )
             : null;
 
@@ -80,7 +83,7 @@ class HomePage extends StatelessWidget {
           body: SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
               child: _HomeScrollableContent(
                 controller: controller,
                 snapshot: snapshot,
@@ -112,7 +115,23 @@ Future<void> _openPermissionSettings(
   );
 }
 
-class _HomeScrollableContent extends StatelessWidget {
+Future<void> _openLocationSettings(
+  BuildContext context,
+  AppController controller,
+) async {
+  final opened = await controller.openLocationSettings();
+  if (!context.mounted || opened) {
+    return;
+  }
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text('位置情報設定を開けませんでした。'),
+      behavior: SnackBarBehavior.floating,
+    ),
+  );
+}
+
+class _HomeScrollableContent extends StatefulWidget {
   const _HomeScrollableContent({
     required this.controller,
     required this.snapshot,
@@ -126,7 +145,71 @@ class _HomeScrollableContent extends StatelessWidget {
   final bool showNavigationDetails;
 
   @override
+  State<_HomeScrollableContent> createState() => _HomeScrollableContentState();
+}
+
+class _HomeScrollableContentState extends State<_HomeScrollableContent>
+    with SingleTickerProviderStateMixin {
+  static const _holdDuration = Duration(seconds: 5);
+  late final AnimationController _elapsed;
+
+  @override
+  void initState() {
+    super.initState();
+    // Keep a short arc visible until the finish timer fires.
+    _elapsed = AnimationController(
+      vsync: this,
+      duration: _holdDuration + const Duration(milliseconds: 100),
+      animationBehavior: AnimationBehavior.preserve,
+    );
+  }
+
+  Timer? _timer;
+  int? _pointer;
+
+  void _startHold(PointerDownEvent event) {
+    if (_pointer != null) return;
+    _pointer = event.pointer;
+    _elapsed.forward(from: 0);
+    _timer = Timer(_holdDuration, () {
+      _elapsed.value = 1;
+      unawaited(widget.controller.stopMonitoring());
+    });
+  }
+
+  void _release(PointerEvent event) {
+    if (event.pointer == _pointer && _timer?.isActive == true) _resetHold();
+  }
+
+  void _resetHold() {
+    _timer?.cancel();
+    _pointer = null;
+    _elapsed.reset();
+  }
+
+  @override
+  void didUpdateWidget(_HomeScrollableContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_pointer != null &&
+        (oldWidget.controller != widget.controller ||
+            !_isMonitoringStatus(widget.snapshot.status))) {
+      _resetHold();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _elapsed.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final snapshot = widget.snapshot;
+    final permissionCard = widget.permissionCard;
+    final showNavigationDetails = widget.showNavigationDetails;
     final isDeveloperMode = controller.developerMode;
     final isMonitoring = _isMonitoringStatus(snapshot.status);
     return LayoutBuilder(
@@ -134,102 +217,106 @@ class _HomeScrollableContent extends StatelessWidget {
         return SingleChildScrollView(
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: IntrinsicHeight(
-              child: Column(
-                children: [
-                  const SizedBox(height: 8),
-                  if (permissionCard != null) ...[
-                    permissionCard!,
-                    const SizedBox(height: 16),
-                  ],
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _GpsAccuracyInfo(
-                            accuracyM: snapshot.horizontalAccuracyM),
-                        const SizedBox(height: 6),
-                        _FileNameInfo(
-                          fileName: controller.geoJsonFileName,
-                          loaded: controller.geoJsonLoaded,
-                        ),
-                        if (controller.geoJsonValidation != null) ...[
-                          const SizedBox(height: 6),
-                          _ValidationSummary(
-                              validation: controller.geoJsonValidation!),
-                        ],
-                        const SizedBox(height: 20),
-                        _LargeStatusDisplay(
-                          status: snapshot.status,
-                          showCompass: showNavigationDetails,
-                          targetBearingDeg: snapshot.bearingToBoundaryDeg,
-                          deviceHeadingDeg: controller.compassHeadingDeg,
-                          compassAvailable: controller.compassAvailable,
-                          distanceToBoundaryM: snapshot.distanceToBoundaryM,
-                          onTap: snapshot.status ==
-                                  LocationStateStatus.waitStart
-                              ? () {
-                                  if (controller.canStartMonitoring) {
-                                    unawaited(_startMonitoringAfterAlarmCheck(
-                                      context,
-                                      controller,
-                                    ));
-                                  } else {
-                                    showBackgroundLocationDisclosure(context);
-                                  }
-                                }
-                              : null,
-                        ),
-                        const SizedBox(height: 12),
-                        if (isMonitoring)
-                          _HoldToFinishRaceButton(
-                            duration: const Duration(seconds: 5),
-                            onCompleted: controller.stopMonitoring,
-                          )
-                        else
-                          _BottomActions(
-                            status: snapshot.status,
-                            onLoadFile: () {
-                              _showLoadFileSheet(context, controller);
-                            },
-                            onOpenQr: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const QrScannerPage(),
-                                ),
-                              );
-                            },
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(height: 4),
+                    if (permissionCard != null) ...[
+                      permissionCard,
+                      const SizedBox(height: 12),
+                    ],
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _GpsAccuracyInfo(
+                              accuracyM: snapshot.horizontalAccuracyM),
+                          const SizedBox(height: 4),
+                          _FileNameInfo(
+                            fileName: controller.geoJsonFileName,
+                            loaded: controller.geoJsonLoaded,
                           ),
-                        if (showNavigationDetails) ...[
-                          if (snapshot.status == LocationStateStatus.outer) ...[
-                            const SizedBox(height: 16),
-                            _AlarmSnoozeAction(
-                              isSnoozed: controller.isAlarmSnoozed,
-                              onPressed: controller.canSnoozeAlarm
-                                  ? controller.snoozeAlarmForOneMinute
-                                  : null,
+                          if (controller.geoJsonValidation != null)
+                            _ValidationSummary(
+                                validation: controller.geoJsonValidation!),
+                          SizedBox(height: showNavigationDetails ? 10 : 14),
+                          _LargeStatusDisplay(
+                            elapsed: isMonitoring ? _elapsed : null,
+                            status: snapshot.status,
+                            showCompass: showNavigationDetails,
+                            availableHeight: constraints.maxHeight,
+                            targetBearingDeg: snapshot.bearingToBoundaryDeg,
+                            compassListenable: controller.compassListenable,
+                            distanceToBoundaryM: snapshot.distanceToBoundaryM,
+                            onTap: snapshot.status ==
+                                    LocationStateStatus.waitStart
+                                ? () {
+                                    if (controller.canStartMonitoring) {
+                                      unawaited(_startMonitoringAfterAlarmCheck(
+                                        context,
+                                        controller,
+                                      ));
+                                    } else {
+                                      showBackgroundLocationDisclosure(context);
+                                    }
+                                  }
+                                : null,
+                          ),
+                          const SizedBox(height: 10),
+                          if (isMonitoring)
+                            _HoldToFinishRaceButton(
+                              onDown: _startHold,
+                              onRelease: _release,
+                            )
+                          else
+                            _BottomActions(
+                              status: snapshot.status,
+                              onLoadFile: () {
+                                _showLoadFileSheet(context, controller);
+                              },
+                              onOpenQr: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const QrScannerPage(),
+                                  ),
+                                );
+                              },
                             ),
+                          if (showNavigationDetails) ...[
+                            if (snapshot.status ==
+                                LocationStateStatus.outer) ...[
+                              const SizedBox(height: 10),
+                              _AlarmSnoozeAction(
+                                isSnoozed: controller.isAlarmSnoozed,
+                                snoozeSeconds: controller.alarmSnoozeSeconds,
+                                onPressed: controller.canSnoozeAlarm
+                                    ? controller.snoozeAlarmForOneMinute
+                                    : null,
+                              ),
+                            ],
                           ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                  if (isDeveloperMode) ...[
-                    const Divider(),
-                    const SizedBox(height: 8),
-                    _DeveloperDetails(
-                      controller: controller,
-                      snapshot: snapshot,
-                    ),
+                    if (isDeveloperMode) ...[
+                      const Divider(),
+                      const SizedBox(height: 8),
+                      _DeveloperDetails(
+                        controller: controller,
+                        snapshot: snapshot,
+                      ),
+                    ],
                   ],
-                  const Spacer(),
-                  const Padding(
-                    padding: EdgeInsets.only(top: 96),
-                    child: _CreditFooter(),
-                  ),
-                ],
-              ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: _CreditFooter(),
+                ),
+              ],
             ),
           ),
         );
@@ -252,11 +339,104 @@ Future<void> _startMonitoringAfterAlarmCheck(
     return;
   }
   if (canStart) {
+    await _confirmAppAlarmVolumeAndStart(context, controller);
+    return;
+  }
+
+  if (controller.isIOS) {
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('メディア音量が低くなっています'),
+        content: const Text('警告音が聞こえにくい場合があります。コントロールセンターで音量を上げてください。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('戻る')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('監視を開始')),
+        ],
+      ),
+    );
+    if (proceed == true && context.mounted) {
+      await _confirmAppAlarmVolumeAndStart(context, controller);
+    }
+    return;
+  }
+  await _showAlarmVolumeGuidanceDialog(context, controller);
+}
+
+Future<void> _confirmAppAlarmVolumeAndStart(
+  BuildContext context,
+  AppController controller,
+) async {
+  final currentPercent =
+      ((controller.config?.alarmVolume ?? AppConfig.defaultAlarmVolume) * 100)
+          .round();
+  if (currentPercent >= 100) {
     await controller.startMonitoring();
     return;
   }
 
-  await _showAlarmVolumeGuidanceDialog(context, controller);
+  final setToMax = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final theme = Theme.of(dialogContext);
+      return AlertDialog(
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '今の設定音量は$currentPercent%です。100%にしますか？',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              key: const Key('confirmFullVolumeYesButton'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+                textStyle: theme.textTheme.titleMedium?.copyWith(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              child: const Text('はい'),
+            ),
+            const SizedBox(height: 8),
+            Center(
+              child: TextButton(
+                key: const Key('confirmFullVolumeNoButton'),
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: theme.colorScheme.onSurfaceVariant,
+                  textStyle: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
+                ),
+                child: const Text('いいえ(動作テストでの利用)'),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+
+  if (setToMax == null || !context.mounted) {
+    return;
+  }
+  if (setToMax) {
+    await controller.updateAlarmVolume(AppConfig.maxAlarmVolume);
+    if (!context.mounted) {
+      return;
+    }
+  }
+  await controller.startMonitoring();
 }
 
 Future<void> _showAlarmVolumeGuidanceDialog(
@@ -448,25 +628,28 @@ class _BrandHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Image.asset('icon.png', width: 32, height: 32),
-        const SizedBox(width: 12),
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'ARGUS',
-              style: theme.textTheme.titleLarge?.copyWith(
-                letterSpacing: 2.0,
-                fontWeight: FontWeight.w800,
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.asset('icon.png', width: 32, height: 32),
+          const SizedBox(width: 12),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'ARGUS',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  letterSpacing: 2.0,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
-            ),
-          ],
-        ),
-      ],
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -484,10 +667,13 @@ class _GpsAccuracyInfo extends StatelessWidget {
       children: [
         Icon(Icons.my_location, size: 14, color: color),
         const SizedBox(width: 4),
-        Text(
-          'GPS精度: ${accuracyM?.toStringAsFixed(1) ?? '-'} m',
-          style: TextStyle(fontSize: 13, color: color),
-          textAlign: TextAlign.center,
+        Flexible(
+          child: Text(
+            'GPS精度: ${accuracyM?.toStringAsFixed(1) ?? '-'} m',
+            style: TextStyle(fontSize: 13, color: color),
+            textAlign: TextAlign.center,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
       ],
     );
@@ -499,22 +685,157 @@ class _ValidationSummary extends StatelessWidget {
 
   final GeoJsonValidationResult validation;
 
+  Future<void> _showDetailsModal(
+    BuildContext context, {
+    required List<GeoJsonValidationIssue> warnings,
+  }) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final colorScheme = theme.colorScheme;
+        final maxListHeight = MediaQuery.of(sheetContext).size.height * 0.5;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: colorScheme.tertiary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'コースデータの注意',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: maxListHeight),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final warning in warnings)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Icon(
+                                    Icons.warning_amber_rounded,
+                                    size: 16,
+                                    color: colorScheme.tertiary,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    GeoJsonValidationMessages.describe(warning),
+                                    style: theme.textTheme.bodyMedium,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonal(
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                    child: const Text('閉じる'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final garmin = const GarminCourseValidator().validate(validation);
-    final style = Theme.of(context).textTheme.bodySmall;
-    return Column(
-      children: [
-        if (!garmin.validForGarmin)
-          Text(
-            '✕ Garmin非対応: ${GeoJsonValidationMessages.describe(garmin.issues.first)}',
-            style: style,
-            textAlign: TextAlign.center,
+    final warnings = validation.warnings;
+    if (warnings.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final accentColor = colorScheme.tertiary;
+    final backgroundColor =
+        colorScheme.tertiaryContainer.withValues(alpha: 0.45);
+    final borderColor = accentColor.withValues(alpha: 0.45);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Material(
+        color: backgroundColor,
+        shape: StadiumBorder(side: BorderSide(color: borderColor)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const Key('validation-summary-trigger'),
+          onTap: () => _showDetailsModal(context, warnings: warnings),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  size: 15,
+                  color: accentColor,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'コースデータの注意（${warnings.length}件）',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colorScheme.onSurface,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '詳細',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: accentColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Icon(
+                  Icons.expand_more,
+                  size: 16,
+                  color: accentColor,
+                ),
+              ],
+            ),
           ),
-        for (final warning in validation.warnings)
-          Text('注意: ${GeoJsonValidationMessages.describe(warning)}',
-              style: style, textAlign: TextAlign.center),
-      ],
+        ),
+      ),
     );
   }
 }
@@ -608,77 +929,11 @@ bool _isMonitoringStatus(LocationStateStatus status) {
       status == LocationStateStatus.gpsBad;
 }
 
-class _HoldToFinishRaceButton extends StatefulWidget {
-  const _HoldToFinishRaceButton({
-    required this.duration,
-    required this.onCompleted,
-  });
-
-  final Duration duration;
-  final Future<void> Function() onCompleted;
-
-  @override
-  State<_HoldToFinishRaceButton> createState() =>
-      _HoldToFinishRaceButtonState();
-}
-
-class _HoldToFinishRaceButtonState extends State<_HoldToFinishRaceButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  Timer? _finishTimer;
-  bool _completed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: widget.duration,
-    );
-  }
-
-  @override
-  void didUpdateWidget(covariant _HoldToFinishRaceButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // coverage:ignore-start
-    // The production button duration is constant; this keeps the state object
-    // correct if tests or future callers provide a different duration.
-    if (oldWidget.duration != widget.duration) {
-      _controller.duration = widget.duration;
-    }
-    // coverage:ignore-end
-  }
-
-  @override
-  void dispose() {
-    _finishTimer?.cancel();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _startHold() {
-    if (_completed) {
-      return;
-    }
-    _finishTimer?.cancel();
-    _finishTimer = Timer(widget.duration, () {
-      if (_completed) {
-        return;
-      }
-      _completed = true;
-      unawaited(widget.onCompleted());
-    });
-    _controller.forward(from: 0);
-  }
-
-  void _cancelHold() {
-    if (_completed) {
-      return;
-    }
-    _finishTimer?.cancel();
-    _finishTimer = null;
-    _controller.reverse();
-  }
+class _HoldToFinishRaceButton extends StatelessWidget {
+  const _HoldToFinishRaceButton(
+      {required this.onDown, required this.onRelease});
+  final void Function(PointerDownEvent) onDown;
+  final void Function(PointerEvent) onRelease;
 
   @override
   Widget build(BuildContext context) {
@@ -692,7 +947,8 @@ class _HoldToFinishRaceButtonState extends State<_HoldToFinishRaceButton>
     return Semantics(
       key: const Key('finish-race-button'),
       button: true,
-      label: '長押しでレース終了',
+      label: '5秒長押しでレース終了',
+      excludeSemantics: true,
       child: Material(
         color: baseColor,
         shape: RoundedRectangleBorder(
@@ -702,47 +958,29 @@ class _HoldToFinishRaceButtonState extends State<_HoldToFinishRaceButton>
         clipBehavior: Clip.antiAlias,
         child: Listener(
           behavior: HitTestBehavior.opaque,
-          onPointerDown: (_) => _startHold(),
-          onPointerUp: (_) => _cancelHold(),
-          onPointerCancel: (_) => _cancelHold(), // coverage:ignore-line
+          onPointerDown: onDown,
+          onPointerUp: onRelease,
+          onPointerCancel: onRelease, // coverage:ignore-line
           child: InkWell(
             splashColor: fillColor.withValues(alpha: 0.12),
             highlightColor: fillColor.withValues(alpha: 0.08),
-            child: AnimatedBuilder(
-              animation: _controller,
-              builder: (context, child) {
-                return Stack(
-                  children: [
-                    FractionallySizedBox(
-                      key: const Key('finish-race-progress-fill'),
-                      widthFactor: _controller.value,
-                      alignment: Alignment.centerLeft,
-                      child: Container(
-                        height: 52,
-                        color: fillColor.withValues(alpha: 0.86),
-                      ),
+            child: SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.stop_circle_outlined, color: textColor),
+                  const SizedBox(width: 8),
+                  Text(
+                    '長押しでレース終了',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: textColor,
+                      fontWeight: FontWeight.w800,
                     ),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.stop_circle_outlined, color: textColor),
-                          const SizedBox(width: 8),
-                          Text(
-                            '長押しでレース終了',
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: textColor,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -753,6 +991,16 @@ class _HoldToFinishRaceButtonState extends State<_HoldToFinishRaceButton>
 
 class _CreditFooter extends StatelessWidget {
   const _CreditFooter();
+
+  Future<void> _openOfficialSite(BuildContext context) async {
+    final launched = await openOfficialSite();
+    if (!context.mounted || launched) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('公式サイトを開けませんでした。')),
+    );
+  }
 
   Future<void> _openContact(BuildContext context) async {
     final launched = await openContactEmail();
@@ -791,17 +1039,38 @@ class _CreditFooter extends StatelessWidget {
           style: footerStyle,
         ),
         const SizedBox(height: 4),
-        InkWell(
-          onTap: () => _openContact(context),
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Text(
-              'お問い合わせ: $contactEmail',
-              textAlign: TextAlign.center,
-              style: linkStyle,
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          runSpacing: 2,
+          children: [
+            InkWell(
+              key: const Key('officialSiteLink'),
+              onTap: () => _openOfficialSite(context),
+              borderRadius: BorderRadius.circular(4),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Text(
+                  '公式サイト',
+                  style: linkStyle,
+                ),
+              ),
             ),
-          ),
+            Text('/', style: footerStyle),
+            InkWell(
+              key: const Key('contactEmailLink'),
+              onTap: () => _openContact(context),
+              borderRadius: BorderRadius.circular(4),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Text(
+                  'お問い合わせ(メール)',
+                  style: linkStyle,
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -859,7 +1128,6 @@ class _OverflowMenu extends StatelessWidget {
       itemBuilder: (context) => const [
         PopupMenuItem(value: 1, child: Text('設定')),
         PopupMenuItem(value: 2, child: Text('QRコードを生成')),
-        PopupMenuItem(value: 3, child: Text('GARMINに送る')),
       ],
       onSelected: (value) {
         if (value == 1) {
@@ -868,10 +1136,6 @@ class _OverflowMenu extends StatelessWidget {
           );
         } else if (value == 2) {
           _showQrGenerationNotice(context);
-        } else if (value == 3) {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const GarminTransferPage()),
-          );
         }
       },
     );
@@ -884,22 +1148,24 @@ enum _QrGenerationNoticeAction {
 }
 
 class _LargeStatusDisplay extends StatelessWidget {
+  final Animation<double>? elapsed;
   const _LargeStatusDisplay({
+    required this.elapsed,
     required this.status,
     this.onTap,
     this.showCompass = false,
+    this.availableHeight,
     this.targetBearingDeg,
-    this.deviceHeadingDeg,
-    this.compassAvailable = false,
+    required this.compassListenable,
     this.distanceToBoundaryM,
   });
 
   final LocationStateStatus status;
   final VoidCallback? onTap;
   final bool showCompass;
+  final double? availableHeight;
   final double? targetBearingDeg;
-  final double? deviceHeadingDeg;
-  final bool compassAvailable;
+  final ValueListenable<CompassState> compassListenable;
   final double? distanceToBoundaryM;
 
   Color _color(LocationStateStatus status) {
@@ -965,8 +1231,16 @@ class _LargeStatusDisplay extends StatelessWidget {
     final statusText = _statusText(status);
     final statusCode = _statusCode(status);
     final screenSize = MediaQuery.of(context).size;
-    final circleSize = (screenSize.shortestSide * (showCompass ? 0.67 : 0.75))
-        .clamp(showCompass ? 180.0 : 220.0, screenSize.shortestSide * 0.9)
+    final widthBased = screenSize.shortestSide * 0.72;
+    final heightBased = (availableHeight != null && availableHeight!.isFinite)
+        ? availableHeight! * 0.42
+        : widthBased;
+    const minCircleSize = 180.0;
+    final maxCircleSize =
+        math.max(minCircleSize, screenSize.shortestSide * 0.9);
+    final circleSize = math
+        .min(widthBased, heightBased)
+        .clamp(minCircleSize, maxCircleSize)
         .toDouble();
 
     Widget buildLabel(String text, TextStyle style, {Key? key}) {
@@ -992,7 +1266,7 @@ class _LargeStatusDisplay extends StatelessWidget {
         shape: BoxShape.circle,
         color: color.withValues(alpha: 0.15),
         border: Border.all(
-          color: color,
+          color: elapsed == null ? color : Colors.transparent,
           width: 4,
         ),
       ),
@@ -1001,10 +1275,38 @@ class _LargeStatusDisplay extends StatelessWidget {
         children: [
           if (showCompass)
             Positioned.fill(
-              child: CompassStatusOverlay(
-                targetBearingDeg: targetBearingDeg,
-                deviceHeadingDeg: deviceHeadingDeg,
-                compassAvailable: compassAvailable,
+              child: ValueListenableBuilder<CompassState>(
+                valueListenable: compassListenable,
+                builder: (context, compass, _) => CompassStatusOverlay(
+                  targetBearingDeg: targetBearingDeg,
+                  deviceHeadingDeg: compass.headingDeg,
+                  compassAvailable: compass.available,
+                ),
+              ),
+            ),
+          if (elapsed != null)
+            Positioned.fill(
+              left: -2,
+              top: -2,
+              right: -2,
+              bottom: -2,
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: elapsed!,
+                  builder: (context, _) => CircularProgressIndicator(
+                    key: const Key('finish-race-ring'),
+                    value: 1 - elapsed!.value,
+                    color: color,
+                    strokeWidth: elapsed!.value == 0 ? 4 : 7,
+                    strokeCap: StrokeCap.butt,
+                    backgroundColor: elapsed!.value == 0
+                        ? Colors.transparent
+                        : Theme.of(context).colorScheme.surfaceContainerHighest,
+                    padding: EdgeInsets.zero,
+                    strokeAlign: CircularProgressIndicator.strokeAlignCenter,
+                    trackGap: 0,
+                  ),
+                ),
               ),
             ),
           Center(
@@ -1098,44 +1400,50 @@ class _LargeStatusDisplay extends StatelessWidget {
     }
 
     if (!showCompass) return circleWidget;
-    final heading = deviceHeadingDeg;
-    final target = targetBearingDeg;
-    final ready = compassAvailable && heading != null && target != null;
-    final relative = ready
-        ? relativeBearingDegrees(
-            targetBearingDeg: target, deviceHeadingDeg: heading)
-        : 0.0;
-    final deviation = relative > 180 ? relative - 360 : relative;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: EdgeInsets.all(circleSize * 0.17),
+          padding: EdgeInsets.symmetric(vertical: circleSize * 0.17),
           child: circleWidget,
         ),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-          decoration: BoxDecoration(
-            color: ready && deviation.abs() <= 30
-                ? Colors.green.shade800
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Text(
-            !ready
-                ? '方角を確認中'
-                : deviation.abs() <= 30
-                    ? '前へ'
-                    : '${deviation.abs().toStringAsFixed(0)}度${deviation > 0 ? '右' : '左'}を向いてください',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
+        ValueListenableBuilder<CompassState>(
+          valueListenable: compassListenable,
+          builder: (context, compass, _) {
+            final heading = compass.headingDeg;
+            final target = targetBearingDeg;
+            final ready =
+                compass.available && heading != null && target != null;
+            final relative = ready
+                ? relativeBearingDegrees(
+                    targetBearingDeg: target, deviceHeadingDeg: heading)
+                : 0.0;
+            final deviation = relative > 180 ? relative - 360 : relative;
+            return Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+              decoration: BoxDecoration(
                 color: ready && deviation.abs() <= 30
-                    ? Colors.white
-                    : Colors.black),
-          ),
+                    ? Colors.green.shade800
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                !ready
+                    ? '方角を確認中'
+                    : deviation.abs() <= 30
+                        ? '前へ'
+                        : '${deviation.abs().toStringAsFixed(0)}度${deviation > 0 ? '右' : '左'}を向いてください',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                    color: ready && deviation.abs() <= 30
+                        ? Colors.white
+                        : Colors.black),
+              ),
+            );
+          },
         ),
       ],
     );
@@ -1145,20 +1453,24 @@ class _LargeStatusDisplay extends StatelessWidget {
 class _AlarmSnoozeAction extends StatelessWidget {
   const _AlarmSnoozeAction({
     required this.isSnoozed,
+    required this.snoozeSeconds,
     required this.onPressed,
   });
 
   final bool isSnoozed;
+  final int snoozeSeconds;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final durationLabel =
+        snoozeSeconds == 60 ? '1分間' : '$snoozeSeconds秒間';
     return SizedBox(
       width: double.infinity,
       child: FilledButton.icon(
         onPressed: onPressed,
         icon: Icon(isSnoozed ? Icons.volume_off : Icons.snooze),
-        label: Text(isSnoozed ? '1分間ミュート中' : '1分間音を停止する'),
+        label: Text(isSnoozed ? '$durationLabelミュート中' : '$durationLabel音を停止する'),
       ),
     );
   }

@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show compute, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, compute, kIsWeb;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:path_provider/path_provider.dart';
@@ -28,6 +29,75 @@ typedef QrImageAnalyzer = Future<String?> Function(String imagePath);
 
 const double minRequiredAlarmVolumePercent = 0.5;
 
+class CompassState {
+  const CompassState({
+    required this.headingDeg,
+    required this.available,
+  });
+
+  const CompassState.unavailable()
+      : headingDeg = null,
+        available = false;
+
+  final double? headingDeg;
+  final bool available;
+
+  @override
+  bool operator ==(Object other) {
+    return other is CompassState &&
+        other.headingDeg == headingDeg &&
+        other.available == available;
+  }
+
+  @override
+  int get hashCode => Object.hash(headingDeg, available);
+}
+
+class _ValidatedGeoJson {
+  const _ValidatedGeoJson({
+    required this.validation,
+    required this.areaIndex,
+  });
+
+  final GeoJsonValidationResult validation;
+  final AreaIndex? areaIndex;
+}
+
+class _DecodedValidatedQr {
+  const _DecodedValidatedQr({
+    required this.decoded,
+    required this.validation,
+    required this.areaIndex,
+  });
+
+  final DecodedGeoJson decoded;
+  final GeoJsonValidationResult validation;
+  final AreaIndex? areaIndex;
+}
+
+_ValidatedGeoJson _validateGeoJsonInBackground(String raw) {
+  final validation = const GeoJsonValidator().validate(raw);
+  final model = validation.model;
+  return _ValidatedGeoJson(
+    validation: validation,
+    areaIndex: validation.validForPhone && model != null
+        ? AreaIndex.build(model.polygons)
+        : null,
+  );
+}
+
+Future<_DecodedValidatedQr> _decodeAndValidateQrInBackground(
+  String qrText,
+) async {
+  final decoded = await _decodeGeoJsonQrText(qrText);
+  final validated = _validateGeoJsonInBackground(decoded.geoJson);
+  return _DecodedValidatedQr(
+    decoded: decoded,
+    validation: validated.validation,
+    areaIndex: validated.areaIndex,
+  );
+}
+
 /// アプリケーション全体の状態と動作を管理するコントローラ。
 ///
 /// 位置情報の監視、GeoJSONの読み込み、設定管理、ログ記録などを統合的に処理します。
@@ -42,21 +112,28 @@ class AppController extends ChangeNotifier {
     PermissionCoordinator? permissionCoordinator,
     QrImageAnalyzer? qrImageAnalyzer,
     AlarmVolumeClient? alarmVolumeClient,
+    SnoozeReminderClient? snoozeReminderClient,
     CompassService? compassService,
     bool? isAndroid,
+    bool? isIOS,
   })  : permissionCoordinator =
             permissionCoordinator ?? PermissionCoordinator(),
         _qrImageAnalyzer = qrImageAnalyzer ?? _defaultQrImageAnalyzer,
         alarmVolumeClient =
             alarmVolumeClient ?? const MethodChannelAlarmClient(),
+        snoozeReminderClient =
+            snoozeReminderClient ?? const MethodChannelAlarmClient(),
         compassService = compassService ?? const FlutterCompassService(),
-        _isAndroidOverride = isAndroid;
+        _isAndroidOverride = isAndroid,
+        _isIOSOverride = isIOS;
 
   final PermissionCoordinator permissionCoordinator;
   final QrImageAnalyzer _qrImageAnalyzer;
   final AlarmVolumeClient alarmVolumeClient;
+  final SnoozeReminderClient snoozeReminderClient;
   final CompassService compassService;
   final bool? _isAndroidOverride;
+  final bool? _isIOSOverride;
 
   final StateMachine stateMachine;
   final LocationService locationService;
@@ -77,11 +154,29 @@ class AppController extends ChangeNotifier {
   );
   StreamSubscription<LocationFix>? _subscription;
   StreamSubscription<double?>? _compassSubscription;
-  double? _compassHeadingDeg;
-  bool _compassAvailable = false;
+  final ValueNotifier<CompassState> _compassNotifier =
+      ValueNotifier<CompassState>(const CompassState.unavailable());
+  final Stopwatch _compassThrottleClock = Stopwatch();
+  Timer? _compassTrailingTimer;
+  CompassState? _pendingCompassState;
+  int _geoJsonLoadId = 0;
+  static const double _compassMinDeltaDeg = 1.0;
+  static const Duration _compassThrottleDuration = Duration(milliseconds: 50);
+  static const double _compassImmediateJumpDeg = 15.0;
+  static const int _geoJsonIsolateThresholdBytes = 4096;
+  static const Duration forgottenMonitoringReminderDelay = Duration(hours: 3);
+  Stopwatch? _monitoringElapsedClock;
+  bool _forgottenReminderSent = false;
   String? _lastErrorMessage;
   String? _geoJsonFileName;
   String? _tempGeoJsonFilePath;
+  bool get _isIOS => _isIOSOverride ?? (!kIsWeb && Platform.isIOS);
+  bool _recommendIOS26 = false;
+  DateTime? _snoozeDeadline;
+  bool _snoozeDue = false;
+  int _snoozeGeneration = 0;
+  bool _resumingSnooze = false;
+  bool _usesSystemAlarm = false;
   Timer? _alarmSnoozeTimer;
   bool _isAlarmSnoozed = false;
   int _monitoringRunId = 0;
@@ -102,32 +197,51 @@ class AppController extends ChangeNotifier {
   bool get developerMode => _developerMode;
   bool get navigationEnabled => _navigationEnabled;
   bool get isAlarmSnoozed => _isAlarmSnoozed;
+  int get alarmSnoozeSeconds =>
+      _config?.alarmSnoozeSeconds ?? AppConfig.defaultAlarmSnoozeSeconds;
   bool get canSnoozeAlarm =>
       _snapshot.status == LocationStateStatus.outer && !_isAlarmSnoozed;
   bool get isAlarmPreviewPlaying => notifier.isAlarmPreviewPlaying;
-  double? get compassHeadingDeg => _compassHeadingDeg;
-  bool get compassAvailable => _compassAvailable;
+  ValueListenable<CompassState> get compassListenable => _compassNotifier;
+  double? get compassHeadingDeg => _compassNotifier.value.headingDeg;
+  bool get compassAvailable => _compassNotifier.value.available;
   bool get canPreviewAlarm =>
       _subscription == null && _snapshot.status != LocationStateStatus.outer;
   MonitoringPermissionState get monitoringPermissionState =>
       _monitoringPermissionState;
+  bool get isIOS => _isIOS;
+  bool get recommendIOS26 => _recommendIOS26;
   bool get _isAndroid => _isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
   bool get canStartMonitoring =>
       geoJsonLoaded && _monitoringPermissionState.canStartMonitoring;
   bool get shouldShowPermissionSetupCard =>
-      !_monitoringPermissionState.canStartMonitoring ||
-      !_monitoringPermissionState.notificationGranted;
+      _monitoringPermissionState.hasIncompletePermissions;
 
   /// アプリケーションを初期化します。
   ///
   /// 権限状態の確認、設定ファイルの読み込み、状態マシンの初期化を行います。
   Future<void> initialize() async {
-    await notifier.initialize();
-    _monitoringPermissionState =
-        await permissionCoordinator.refreshMonitoringPermissionState();
-    _config ??= (await fileManager.readConfig()).normalized();
+    final configFuture = _config != null
+        ? Future<AppConfig>.value(_config!)
+        : fileManager.readConfig();
+    final results = await Future.wait<Object?>(<Future<Object?>>[
+      notifier.initialize(),
+      permissionCoordinator.refreshMonitoringPermissionState(),
+      configFuture,
+    ]);
+    _monitoringPermissionState = results[1]! as MonitoringPermissionState;
+    _config = (results[2]! as AppConfig).normalized();
     stateMachine.updateConfig(_config!);
 
+    if (_isIOS) {
+      await _cancelSnoozeReminder();
+      try {
+        _recommendIOS26 = !(await snoozeReminderClient.supportsAlarmKit());
+      } catch (error) {
+        _recommendIOS26 = false;
+        _logWarning('ALERT', 'AlarmKit capability check failed: $error');
+      }
+    }
     // アラーム音量を設定
     notifier.setAlarmVolume(_config!.alarmVolume);
 
@@ -159,6 +273,52 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  bool _standbyRequested = false;
+  bool _foreground = true;
+  StreamSubscription<LocationFix>? _standby;
+  LocationFix? _latestFix;
+
+  void _syncStandby() {
+    final service = locationService;
+    if (!_standbyRequested ||
+        !_foreground ||
+        _isDisposed ||
+        !canStartMonitoring ||
+        isMonitoring ||
+        service is! StandbyLocationService) {
+      unawaited(_cancelStandby());
+      return;
+    }
+    if (_standby != null) return;
+    try {
+      _standby = service.standbyFixes().listen(
+            (fix) => _latestFix = fix,
+            onError: (Object error) {
+              _latestFix = null;
+              _logWarning('GPS', 'Standby location unavailable: $error');
+            },
+            onDone: () => _standby = null,
+          );
+    } catch (error) {
+      _logWarning('GPS', 'Standby location unavailable: $error');
+    }
+  }
+
+  Future<void> _cancelStandby() async {
+    final subscription = _standby;
+    _standby = null;
+    _latestFix = null;
+    await subscription?.cancel();
+  }
+
+  Future<void> handleAppPaused() async {
+    _foreground = false;
+    await Future.wait<void>(<Future<void>>[
+      _cancelStandby(),
+      _syncCompassAsync(),
+    ]);
+  }
+
   Future<void> startMonitoring() async {
     if (isAlarmPreviewPlaying) {
       await stopAlarmPreview();
@@ -169,14 +329,30 @@ class AppController extends ChangeNotifier {
     _monitoringPermissionState =
         await permissionCoordinator.refreshMonitoringPermissionState();
     if (!_monitoringPermissionState.canStartMonitoring) {
+      await _cancelStandby();
       _lastErrorMessage = _monitoringPermissionState.monitoringBlockedMessage;
       _logWarning('APP', _lastErrorMessage!);
       notifyListeners();
       return;
     }
 
+    if (_isIOS && !_recommendIOS26) {
+      try {
+        final allowed = await snoozeReminderClient.prepareSnooze();
+        if (!allowed) {
+          _logWarning('ALERT', 'AlarmKit disabled. Using local notifications.');
+        }
+      } catch (error) {
+        _logWarning('ALERT', 'AlarmKit permission failed: $error');
+      }
+    }
+    final initial = _latestFix;
+    _standbyRequested = false;
+    await _cancelStandby();
     final result = await locationService.start(_config!);
     if (result.status != LocationServiceStartStatus.started) {
+      _standbyRequested = true;
+      _syncStandby();
       _lastErrorMessage = result.message ?? '位置情報の監視を開始できませんでした。';
       _logError('APP', _lastErrorMessage!);
       notifyListeners();
@@ -186,17 +362,41 @@ class AppController extends ChangeNotifier {
     stateMachine.resetMonitoring();
     await _subscription?.cancel();
     final runId = ++_monitoringRunId;
-    _subscription = locationService.stream.listen(
+    final subscription = locationService.stream.listen(
       (fix) => unawaited(_handleFix(fix, runId)),
     );
-    _startCompass();
+    _subscription = subscription;
+    _syncCompass();
+    _startForgottenMonitoringReminder();
+    await notifier.showMonitoringNotification();
     _lastErrorMessage = null;
     _logInfo('APP', 'Monitoring started.');
+    // A standby fix must not advance the race's hysteresis clock.
+    if (initial != null) {
+      final age = DateTime.now().difference(initial.timestamp);
+      if (!age.isNegative && age <= const Duration(seconds: 2)) {
+        // Buffer live fixes while the initial fix is being logged.
+        subscription.pause();
+        try {
+          await _handleFix(
+              LocationFix(
+                latitude: initial.latitude,
+                longitude: initial.longitude,
+                timestamp: initial.timestamp,
+                accuracyMeters: initial.accuracyMeters,
+                monitoringElapsed: Duration.zero,
+              ),
+              runId);
+        } finally {
+          subscription.resume();
+        }
+      }
+    }
     notifyListeners();
   }
 
   Future<bool> canStartWithCurrentAlarmVolume() async {
-    if (!_isAndroid) {
+    if (!_isAndroid && !_isIOS) {
       return true;
     }
 
@@ -255,12 +455,17 @@ class AppController extends ChangeNotifier {
   Future<void> stopMonitoring() async {
     _monitoringRunId += 1;
     _clearAlarmSnooze();
+    final hadForgottenReminder = _clearForgottenMonitoringReminder();
+    _standbyRequested = false;
+    await _cancelStandby();
+    await notifier.dismissMonitoringNotification();
+    if (hadForgottenReminder) {
+      await notifier.dismissForgottenMonitoringReminder();
+    }
     await notifier.dismissOuterAlert();
     await _subscription?.cancel();
     _subscription = null;
-    if (!_developerMode) {
-      await _stopCompass();
-    }
+    await _syncCompassAsync();
     await locationService.stop();
     stateMachine.updateGeometry(_geoModel, _areaIndex);
     _snapshot = StateSnapshot(
@@ -280,8 +485,15 @@ class AppController extends ChangeNotifier {
   Future<void> handleAppTermination() async {
     _monitoringRunId += 1;
     _clearAlarmSnooze();
+    final hadForgottenReminder = _clearForgottenMonitoringReminder();
+    _standbyRequested = false;
+    await _cancelStandby();
     if (isAlarmPreviewPlaying) {
       await stopAlarmPreview();
+    }
+    await notifier.dismissMonitoringNotification();
+    if (hadForgottenReminder) {
+      await notifier.dismissForgottenMonitoringReminder();
     }
     await notifier.dismissOuterAlert();
     await _subscription?.cancel();
@@ -293,8 +505,21 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> handleAppResumed() async {
+    _foreground = true;
+    _syncCompass();
+    if (isMonitoring &&
+        !_forgottenReminderSent &&
+        (_monitoringElapsedClock?.elapsed ?? Duration.zero) >=
+            forgottenMonitoringReminderDelay) {
+      unawaited(_triggerForgottenMonitoringReminder(_monitoringRunId));
+    }
     await refreshMonitoringPermissionState();
-    if (_snapshot.status != LocationStateStatus.outer || _isAlarmSnoozed) {
+    if (!_foreground || _isDisposed) return;
+    if (_isAlarmSnoozed) {
+      await _checkSnoozeDeadline();
+      return;
+    }
+    if (_snapshot.status != LocationStateStatus.outer) {
       return;
     }
     try {
@@ -313,12 +538,14 @@ class AppController extends ChangeNotifier {
       return;
     }
     _developerMode = enabled;
-    if (enabled) {
-      _startCompass();
-    } else if (_subscription == null) {
-      unawaited(_stopCompass());
+    if (!enabled) {
+      _logs.clear();
+      logger.clear();
     }
-    _logInfo('APP', 'Developer mode ${enabled ? 'enabled' : 'disabled'}.');
+    _syncCompass();
+    if (enabled) {
+      _logInfo('APP', 'Developer mode enabled.');
+    }
     notifyListeners();
   }
 
@@ -363,6 +590,25 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// アラーム設定音量のみを更新して保存・反映します。
+  Future<void> updateAlarmVolume(double alarmVolume) async {
+    final currentConfig = _config;
+    if (currentConfig == null) {
+      return;
+    }
+    await updateConfig(
+      AppConfig(
+        innerBufferM: currentConfig.innerBufferM,
+        leaveConfirmSamples: currentConfig.leaveConfirmSamples,
+        leaveConfirmSeconds: currentConfig.leaveConfirmSeconds,
+        gpsAccuracyBadMeters: currentConfig.gpsAccuracyBadMeters,
+        sampleIntervalS: Map<String, int>.from(currentConfig.sampleIntervalS),
+        alarmVolume: alarmVolume,
+        alarmSnoozeSeconds: currentConfig.alarmSnoozeSeconds,
+      ),
+    );
+  }
+
   /// ファイルピッカーからGeoJSONファイルを読み込みます。
   ///
   /// ファイルが正常に読み込まれた場合、状態マシンとエリアインデックスを更新します。
@@ -376,21 +622,31 @@ class AppController extends ChangeNotifier {
         return;
       }
 
+      final loadId = ++_geoJsonLoadId;
       final raw = await file.readAsString();
-      final validation = const GeoJsonValidator().validate(raw);
+      final validated = raw.length >= _geoJsonIsolateThresholdBytes
+          ? await compute(_validateGeoJsonInBackground, raw)
+          : _validateGeoJsonInBackground(raw);
+      if (_isDisposed || loadId != _geoJsonLoadId) {
+        return;
+      }
+      final validation = validated.validation;
       if (!validation.validForPhone) {
         throw FormatException(
             GeoJsonValidationMessages.describe(validation.errors.first));
       }
       final model = validation.model!;
       await stopMonitoring();
+      if (_isDisposed || loadId != _geoJsonLoadId) {
+        return;
+      }
 
       _geoModel = model;
       _geoJsonValidation = validation;
       // ファイル名をpathから抽出し、拡張子を.geojsonに統一
       final extractedName = _extractFileName(file.path) ?? file.name;
       _geoJsonFileName = _normalizeToGeoJson(extractedName);
-      _areaIndex = AreaIndex.build(model.polygons);
+      _areaIndex = validated.areaIndex ?? AreaIndex.build(model.polygons);
       stateMachine.updateGeometry(_geoModel, _areaIndex);
 
       // waitStart状態に戻し、距離・方位角などの情報をクリア
@@ -407,6 +663,8 @@ class AppController extends ChangeNotifier {
       _navigationEnabled = false;
       _lastErrorMessage = null;
       _logInfo('APP', 'GeoJSON loaded.', timestamp: _snapshot.timestamp);
+      _standbyRequested = true;
+      _syncStandby();
       notifyListeners();
     } on FormatException catch (e) {
       _lastErrorMessage = 'Failed to parse GeoJSON: ${e.message}';
@@ -439,10 +697,15 @@ class AppController extends ChangeNotifier {
         return false;
       }
 
-      // QRテキストからGeoJSONを復元
-      final decoded = await compute(_decodeGeoJsonQrText, qrText);
+      // QRテキストからGeoJSONを復元・検証・インデックス構築を別Isolateで一括実行
+      final loadId = ++_geoJsonLoadId;
+      final result = await compute(_decodeAndValidateQrInBackground, qrText);
+      if (_isDisposed || loadId != _geoJsonLoadId) {
+        return false;
+      }
+      final decoded = result.decoded;
       final restoredGeoJson = decoded.geoJson;
-      final validation = const GeoJsonValidator().validate(restoredGeoJson);
+      final validation = result.validation;
       if (!validation.validForPhone) {
         throw FormatException(
             GeoJsonValidationMessages.describe(validation.errors.first));
@@ -452,9 +715,22 @@ class AppController extends ChangeNotifier {
       // 一時ディレクトリに保存
       final tempDir = await getTemporaryDirectory();
       final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final tempFile = File('${tempDir.path}/temp_geojson_$timestamp.geojson');
+      final tempFile =
+          File('${tempDir.path}/temp_geojson_${timestamp}_$loadId.geojson');
       await tempFile.writeAsString(restoredGeoJson);
+      if (_isDisposed || loadId != _geoJsonLoadId) {
+        if (await tempFile.exists()) {
+          await tempFile.delete();
+        }
+        return false;
+      }
       await stopMonitoring();
+      if (_isDisposed || loadId != _geoJsonLoadId) {
+        if (await tempFile.exists()) {
+          await tempFile.delete();
+        }
+        return false;
+      }
 
       // 既存の一時ファイルがあれば削除
       await cleanupTempGeoJsonFile();
@@ -465,7 +741,7 @@ class AppController extends ChangeNotifier {
       _geoModel = model;
       _geoJsonValidation = validation;
       _geoJsonFileName = decoded.fileName ?? 'temp_geojson_$timestamp.geojson';
-      _areaIndex = AreaIndex.build(model.polygons);
+      _areaIndex = result.areaIndex ?? AreaIndex.build(model.polygons);
       stateMachine.updateGeometry(_geoModel, _areaIndex);
 
       // waitStart状態に戻し、距離・方位角などの情報をクリア
@@ -483,6 +759,8 @@ class AppController extends ChangeNotifier {
       _lastErrorMessage = null;
       _logInfo('APP', 'GeoJSON loaded from QR code.',
           timestamp: _snapshot.timestamp);
+      _standbyRequested = true;
+      _syncStandby();
       notifyListeners();
       return true;
     } on GeoJsonQrException catch (e) {
@@ -590,6 +868,34 @@ class AppController extends ChangeNotifier {
     return _subscription != null && runId == _monitoringRunId;
   }
 
+  bool get _needsCompass =>
+      _foreground &&
+      !_isDisposed &&
+      (_developerMode ||
+          (_subscription != null &&
+              _snapshot.status == LocationStateStatus.outer &&
+              _navigationEnabled));
+
+  void _syncCompass() {
+    if (_needsCompass) {
+      if (_compassSubscription == null) {
+        _startCompass();
+      }
+    } else if (_compassSubscription != null) {
+      unawaited(_stopCompass());
+    }
+  }
+
+  Future<void> _syncCompassAsync() async {
+    if (_needsCompass) {
+      if (_compassSubscription == null) {
+        _startCompass();
+      }
+    } else if (_compassSubscription != null) {
+      await _stopCompass();
+    }
+  }
+
   void _startCompass() {
     final previousSubscription = _compassSubscription;
     _compassSubscription = null;
@@ -597,35 +903,105 @@ class AppController extends ChangeNotifier {
       unawaited(previousSubscription.cancel());
     }
 
-    _compassHeadingDeg = null;
-    _compassAvailable = false;
+    _clearCompassThrottle();
+    _updateCompassState(const CompassState.unavailable());
     _compassSubscription = compassService.headings.listen(
       (heading) {
         if (_isDisposed) {
           return;
         }
-        _compassHeadingDeg =
-            heading == null ? null : _normalizeBearing(heading);
-        _compassAvailable = heading != null;
-        notifyListeners();
+        final normalized = (heading == null || !heading.isFinite)
+            ? null
+            : _normalizeBearing(heading);
+        final next = CompassState(
+          headingDeg: normalized,
+          available: normalized != null,
+        );
+        final current = _compassNotifier.value;
+        if (current.available == next.available &&
+            current.headingDeg != null &&
+            next.headingDeg != null) {
+          final delta =
+              _shortestAngleDiff(current.headingDeg!, next.headingDeg!);
+          if (delta < _compassMinDeltaDeg) {
+            return;
+          }
+          if (delta < _compassImmediateJumpDeg &&
+              _compassThrottleClock.isRunning &&
+              _compassThrottleClock.elapsed < _compassThrottleDuration) {
+            _pendingCompassState = next;
+            _compassTrailingTimer ??= Timer(
+              _compassThrottleDuration - _compassThrottleClock.elapsed,
+              _flushPendingCompassState,
+            );
+            return;
+          }
+        }
+        _emitCompassState(next);
       },
       onError: (Object error, StackTrace stackTrace) {
         if (_isDisposed) {
           return;
         }
-        _compassHeadingDeg = null;
-        _compassAvailable = false;
+        _clearCompassThrottle();
+        _updateCompassState(const CompassState.unavailable());
         _logWarning('COMPASS', 'Compass unavailable: $error');
-        notifyListeners();
+      },
+      onDone: () {
+        _compassSubscription = null;
+        _clearCompassThrottle();
+        _updateCompassState(const CompassState.unavailable());
       },
     );
   }
 
+  void _emitCompassState(CompassState next) {
+    _compassTrailingTimer?.cancel();
+    _compassTrailingTimer = null;
+    _pendingCompassState = null;
+    _compassThrottleClock
+      ..reset()
+      ..start();
+    _updateCompassState(next);
+  }
+
+  void _flushPendingCompassState() {
+    _compassTrailingTimer = null;
+    final pending = _pendingCompassState;
+    _pendingCompassState = null;
+    if (_isDisposed || _compassSubscription == null || pending == null) {
+      return;
+    }
+    _emitCompassState(pending);
+  }
+
+  void _clearCompassThrottle() {
+    _compassTrailingTimer?.cancel();
+    _compassTrailingTimer = null;
+    _pendingCompassState = null;
+    _compassThrottleClock
+      ..stop()
+      ..reset();
+  }
+
+  void _updateCompassState(CompassState next) {
+    if (_isDisposed || _compassNotifier.value == next) {
+      return;
+    }
+    _compassNotifier.value = next;
+  }
+
+  double _shortestAngleDiff(double a, double b) {
+    final diff = (b - a).abs() % 360;
+    return diff > 180 ? 360 - diff : diff;
+  }
+
   Future<void> _stopCompass() async {
-    await _compassSubscription?.cancel();
+    final subscription = _compassSubscription;
     _compassSubscription = null;
-    _compassHeadingDeg = null;
-    _compassAvailable = false;
+    _clearCompassThrottle();
+    _updateCompassState(const CompassState.unavailable());
+    await subscription?.cancel();
   }
 
   double _normalizeBearing(double bearing) {
@@ -638,18 +1014,27 @@ class AppController extends ChangeNotifier {
     }
 
     final previous = _snapshot.status;
-    await logger.logLocationFix(fix);
-    if (!_isCurrentMonitoringRun(runId)) {
-      return;
+    if (!_forgottenReminderSent &&
+        ((_monitoringElapsedClock?.elapsed ?? Duration.zero) >=
+                forgottenMonitoringReminderDelay ||
+            (fix.monitoringElapsed != null &&
+                fix.monitoringElapsed! >= forgottenMonitoringReminderDelay))) {
+      unawaited(_triggerForgottenMonitoringReminder(runId));
     }
+    if (_developerMode) {
+      await logger.logLocationFix(fix);
+      if (!_isCurrentMonitoringRun(runId)) {
+        return;
+      }
 
-    _logDebug(
-      'GPS',
-      'lat=${fix.latitude.toStringAsFixed(6)} '
-          'lon=${fix.longitude.toStringAsFixed(6)} '
-          'acc=${fix.accuracyMeters?.toStringAsFixed(1) ?? '-'}m',
-      timestamp: fix.timestamp,
-    );
+      _logDebug(
+        'GPS',
+        'lat=${fix.latitude.toStringAsFixed(6)} '
+            'lon=${fix.longitude.toStringAsFixed(6)} '
+            'acc=${fix.accuracyMeters?.toStringAsFixed(1) ?? '-'}m',
+        timestamp: fix.timestamp,
+      );
+    }
     final evaluation = stateMachine.evaluate(fix);
     _snapshot = evaluation.copyWith(
       geoJsonLoaded: geoJsonLoaded,
@@ -658,19 +1043,24 @@ class AppController extends ChangeNotifier {
     if (_snapshot.status == LocationStateStatus.outer) {
       _navigationEnabled = true;
     }
-    await logger.logStateChange(_snapshot);
-    if (!_isCurrentMonitoringRun(runId)) {
-      return;
-    }
+    _syncCompass();
+    if (_developerMode) {
+      await logger.logStateChange(_snapshot);
+      if (!_isCurrentMonitoringRun(runId)) {
+        return;
+      }
 
-    _logInfo(
-      'STATE',
-      describeSnapshot(_snapshot),
-      timestamp: _snapshot.timestamp,
-    );
-    await notifier.updateBadge(_snapshot.status);
-    if (!_isCurrentMonitoringRun(runId)) {
-      return;
+      _logInfo(
+        'STATE',
+        describeSnapshot(_snapshot),
+        timestamp: _snapshot.timestamp,
+      );
+    }
+    if (notifier.badgeState.value != _snapshot.status) {
+      await notifier.updateBadge(_snapshot.status);
+      if (!_isCurrentMonitoringRun(runId)) {
+        return;
+      }
     }
 
     if (previous != LocationStateStatus.outer &&
@@ -684,6 +1074,9 @@ class AppController extends ChangeNotifier {
         'Safe zone exited.${_buildNavHint(_snapshot)}',
         timestamp: _snapshot.timestamp,
       );
+    } else if (_snapshot.status == LocationStateStatus.outer &&
+        _isAlarmSnoozed) {
+      await _checkSnoozeDeadline();
     } else if (previous == LocationStateStatus.outer &&
         _snapshot.status != LocationStateStatus.outer) {
       _clearAlarmSnooze();
@@ -705,37 +1098,111 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    _clearAlarmSnooze();
+    final generation = ++_snoozeGeneration;
     _isAlarmSnoozed = true;
-    await notifier.stopAlarm();
+    final durationSeconds = alarmSnoozeSeconds;
+    final durationLabel =
+        durationSeconds == 60 ? '1分間' : '$durationSeconds秒間';
+    final deadline = DateTime.now().add(Duration(seconds: durationSeconds));
+    try {
+      if (_isIOS) {
+        final method = await snoozeReminderClient.scheduleSnooze(
+          durationSeconds: durationSeconds,
+        );
+        if (generation != _snoozeGeneration) return;
+        _usesSystemAlarm = method == 'AlarmKit';
+        _logInfo('ALERT', 'Snooze scheduled via $method for $deadline');
+        if (method == 'notification' && !_recommendIOS26) {
+          _lastErrorMessage = 'アラームを予約できないため通常通知を使います。消音時は音が鳴らない場合があります。';
+        }
+      }
+      await notifier.stopAlarm();
+    } catch (error) {
+      if (generation != _snoozeGeneration) return;
+      _clearAlarmSnooze();
+      _logWarning('ALERT', 'Snooze failed: $error');
+      _lastErrorMessage = '$durationLabel停止できませんでした。警告を続けます。';
+      notifyListeners();
+      await notifier.resumeAlarm();
+      return;
+    }
+    if (generation != _snoozeGeneration) return;
+    _snoozeDeadline = deadline;
     _logInfo(
       'ALERT',
-      'Alarm snoozed for 1 minute.${_buildNavHint(_snapshot)}',
-      timestamp: _snapshot.timestamp,
+      'Alarm snoozed for $durationSeconds seconds.${_buildNavHint(_snapshot)}',
     );
-    _alarmSnoozeTimer = Timer(const Duration(minutes: 1), () {
+    _alarmSnoozeTimer = Timer(deadline.difference(DateTime.now()), () {
       unawaited(_resumeAlarmAfterSnooze());
     });
     notifyListeners();
   }
 
-  Future<void> _resumeAlarmAfterSnooze() async {
-    _alarmSnoozeTimer = null;
-    if (!_isAlarmSnoozed || _snapshot.status != LocationStateStatus.outer) {
-      return;
+  Future<void> _checkSnoozeDeadline() async {
+    final deadline = _snoozeDeadline;
+    if (_snoozeDue ||
+        (deadline != null && !DateTime.now().isBefore(deadline))) {
+      await _resumeAlarmAfterSnooze();
     }
-
-    _isAlarmSnoozed = false;
-    await notifier.resumeAlarm();
-    _logWarning(
-      'ALERT',
-      'Alarm resumed after snooze.${_buildNavHint(_snapshot)}',
-      timestamp: DateTime.now(),
-    );
-    notifyListeners();
   }
 
-  void _clearAlarmSnooze() {
+  Future<void> _resumeAlarmAfterSnooze() async {
+    if (!_isAlarmSnoozed ||
+        _resumingSnooze ||
+        _snapshot.status != LocationStateStatus.outer) {
+      return;
+    }
+    // Let the system alert own playback on the lock screen. Otherwise a
+    // background GPS fix could cancel the alarm just as it starts ringing.
+    if (_usesSystemAlarm && !_foreground) {
+      _snoozeDue = true;
+      return;
+    }
+    final generation = _snoozeGeneration;
+    _resumingSnooze = true;
+    _alarmSnoozeTimer?.cancel();
+    try {
+      // Cancel any pending system alarm/notification before starting in-app
+      // playback so AlarmKit cannot fire right as AVAudioPlayer starts.
+      if (_isIOS) {
+        await _cancelSnoozeReminder();
+        if (generation != _snoozeGeneration) return;
+      }
+      await notifier.resumeAlarm();
+      if (generation != _snoozeGeneration) return;
+      _clearAlarmSnooze(cancelNative: false);
+      _logWarning(
+          'ALERT', 'Alarm resumed after snooze.${_buildNavHint(_snapshot)}');
+      notifyListeners();
+    } catch (error) {
+      if (generation != _snoozeGeneration) return;
+      _logWarning('ALERT', 'Alarm restart failed: $error');
+      _snoozeDeadline = DateTime.now().add(const Duration(seconds: 3));
+      _alarmSnoozeTimer = Timer(const Duration(seconds: 3), () {
+        unawaited(_resumeAlarmAfterSnooze());
+      });
+    } finally {
+      if (generation == _snoozeGeneration) _resumingSnooze = false;
+    }
+  }
+
+  Future<void> _cancelSnoozeReminder() async {
+    try {
+      await snoozeReminderClient.cancelSnooze();
+    } catch (error) {
+      _logWarning('ALERT', 'Snooze cancellation failed: $error');
+    }
+  }
+
+  void _clearAlarmSnooze({bool cancelNative = true}) {
+    if (cancelNative && _isAlarmSnoozed && _isIOS) {
+      unawaited(_cancelSnoozeReminder());
+    }
+    _snoozeGeneration++;
+    _resumingSnooze = false;
+    _snoozeDeadline = null;
+    _snoozeDue = false;
+    _usesSystemAlarm = false;
     _alarmSnoozeTimer?.cancel();
     _alarmSnoozeTimer = null;
     _isAlarmSnoozed = false;
@@ -793,12 +1260,40 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  void _startForgottenMonitoringReminder() {
+    _clearForgottenMonitoringReminder();
+    _monitoringElapsedClock = Stopwatch()..start();
+  }
+
+  bool _clearForgottenMonitoringReminder() {
+    final hadSent = _forgottenReminderSent;
+    _monitoringElapsedClock?.stop();
+    _monitoringElapsedClock = null;
+    _forgottenReminderSent = false;
+    return hadSent;
+  }
+
+  Future<void> _triggerForgottenMonitoringReminder(int runId) async {
+    if (_isDisposed ||
+        _forgottenReminderSent ||
+        !_isCurrentMonitoringRun(runId)) {
+      return;
+    }
+    _forgottenReminderSent = true;
+    await notifier.showForgottenMonitoringReminder();
+    _logInfo('APP', 'Forgotten monitoring reminder sent after 3 hours.');
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
+    unawaited(_cancelStandby());
     _clearAlarmSnooze();
+    _clearForgottenMonitoringReminder();
+    _clearCompassThrottle();
     _subscription?.cancel();
     _compassSubscription?.cancel();
+    _compassNotifier.dispose();
     // dispose()は同期メソッドなので、非同期処理は実行しない
     // アプリ終了時のクリーンアップはmain.dartのWidgetsBindingObserverで処理
     super.dispose();
@@ -821,8 +1316,6 @@ class AppController extends ChangeNotifier {
   // coverage:ignore-start
   static Future<AppController> bootstrap() async {
     final fileManager = FileManager();
-    final config = (await fileManager.readConfig()).normalized();
-    final stateMachine = StateMachine(config: config);
     final locationService = GeolocatorLocationService();
     final logger = EventLogger();
     final notificationsPlugin = FlutterLocalNotificationsPlugin();
@@ -830,14 +1323,21 @@ class AppController extends ChangeNotifier {
       plugin: notificationsPlugin,
       vibrationPlayer: const NativeVibrationPlayer(),
     );
+    final initialConfig = AppConfig(
+      innerBufferM: AppConfig.defaultInnerBufferM,
+      leaveConfirmSamples: AppConfig.defaultLeaveConfirmSamples,
+      leaveConfirmSeconds: AppConfig.defaultLeaveConfirmSeconds,
+      gpsAccuracyBadMeters: AppConfig.defaultGpsAccuracyBadMeters,
+      sampleIntervalS: const {'fast': AppConfig.defaultFastSampleIntervalS},
+      alarmVolume: AppConfig.defaultAlarmVolume,
+    );
     final controller = AppController(
-      stateMachine: stateMachine,
+      stateMachine: StateMachine(config: initialConfig),
       locationService: locationService,
       fileManager: fileManager,
       logger: logger,
       notifier: notifier,
     );
-    controller._config = config;
     await controller.initialize();
     return controller;
   }
@@ -846,6 +1346,7 @@ class AppController extends ChangeNotifier {
   Future<void> refreshMonitoringPermissionState() async {
     _monitoringPermissionState =
         await permissionCoordinator.refreshMonitoringPermissionState();
+    _syncStandby();
     notifyListeners();
   }
 
@@ -864,6 +1365,15 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<bool> openLocationSettings() async {
+    try {
+      return await permissionCoordinator.openLocationSettings();
+    } catch (error) {
+      _logWarning('APP', 'Failed to open location settings: $error');
+      return false;
+    }
+  }
+
   Future<void> completeMonitoringPermissionSetup() async {
     _monitoringPermissionState =
         await permissionCoordinator.completeMonitoringSetup();
@@ -874,6 +1384,7 @@ class AppController extends ChangeNotifier {
       _lastErrorMessage = _monitoringPermissionState.monitoringBlockedMessage;
       _logWarning('APP', _lastErrorMessage!);
     }
+    _syncStandby();
     notifyListeners();
   }
 
@@ -883,6 +1394,9 @@ class AppController extends ChangeNotifier {
     AppLogLevel level = AppLogLevel.info,
     DateTime? timestamp,
   }) {
+    if (!_developerMode) {
+      return;
+    }
     final entry = AppLogEntry(
       tag: tag,
       message: message,

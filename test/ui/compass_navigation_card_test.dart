@@ -215,30 +215,62 @@ void main() {
     final location = controller.locationService as FakeLocationService;
 
     await controller.startMonitoring();
-    compass.add(450);
+    // Compass stays idle during normal waitStart/inner monitoring.
     final timestamp = DateTime.now();
     location.add(
       LocationFix(
-        latitude: 2,
-        longitude: 2,
+        latitude: 0.5,
+        longitude: 0.5,
         timestamp: timestamp,
         accuracyMeters: 4,
       ),
     );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.snapshot.status, LocationStateStatus.inner);
+    expect(controller.compassAvailable, isFalse);
+
     location.add(
       LocationFix(
         latitude: 2,
         longitude: 2,
-        timestamp: timestamp.add(const Duration(seconds: 2)),
+        timestamp: timestamp.add(const Duration(seconds: 1)),
+        accuracyMeters: 4,
+      ),
+    );
+    location.add(
+      LocationFix(
+        latitude: 2,
+        longitude: 2,
+        timestamp: timestamp.add(const Duration(seconds: 3)),
         accuracyMeters: 4,
       ),
     );
     await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.snapshot.status, LocationStateStatus.outer);
+
+    var controllerNotifications = 0;
+    controller.addListener(() => controllerNotifications += 1);
+    compass.add(450);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
 
     expect(controller.compassHeadingDeg, 90);
     expect(controller.compassAvailable, isTrue);
-    expect(controller.snapshot.status, LocationStateStatus.outer);
+    expect(controllerNotifications, 0);
     expect(controller.snapshot.bearingToBoundaryDeg, isNotNull);
+
+    // Recovering to inner stops the on-demand compass subscription.
+    location.add(
+      LocationFix(
+        latitude: 0.5,
+        longitude: 0.5,
+        timestamp: timestamp.add(const Duration(seconds: 5)),
+        accuracyMeters: 4,
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.snapshot.status, LocationStateStatus.inner);
+    expect(controller.compassAvailable, isFalse);
+    expect(controller.compassHeadingDeg, isNull);
 
     controller.dispose();
     await compass.dispose();

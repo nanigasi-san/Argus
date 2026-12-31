@@ -31,6 +31,11 @@ abstract class LocationService {
   Future<void> stop();
 }
 
+/// Foreground-only fixes while a course is loaded, before race monitoring.
+abstract interface class StandbyLocationService implements LocationService {
+  Stream<LocationFix> standbyFixes();
+}
+
 enum LocationServiceStartStatus {
   started,
   servicesDisabled,
@@ -66,8 +71,8 @@ class LocationSettingsFactory {
         intervalDuration: interval,
         forceLocationManager: false,
         foregroundNotificationConfig: const ForegroundNotificationConfig(
-          notificationTitle: 'ARGUSが位置情報を監視中です',
-          notificationText: '画面を消しても位置情報の追跡は継続されます。',
+          notificationTitle: 'レース中',
+          notificationText: 'ARGUSが位置情報を監視しています',
           notificationChannelName: 'ARGUSバックグラウンド監視',
           enableWakeLock: true,
           setOngoing: true,
@@ -92,7 +97,7 @@ class LocationSettingsFactory {
 
 // coverage:ignore-start
 /// Geolocatorパッケージを使用した位置情報サービスの実装。
-class GeolocatorLocationService implements LocationService {
+class GeolocatorLocationService implements StandbyLocationService {
   GeolocatorLocationService({
     RuntimePlatform? runtimePlatform,
     LocationSettingsFactory? settingsFactory,
@@ -110,6 +115,27 @@ class GeolocatorLocationService implements LocationService {
 
   @override
   Stream<LocationFix> get stream => _controller.stream;
+
+  @override
+  Stream<LocationFix> standbyFixes() {
+    // No foreground service, background updates or wake lock during standby.
+    final settings = _runtimePlatform.isApple
+        ? AppleSettings(
+            accuracy: LocationAccuracy.best,
+            allowBackgroundLocationUpdates: false)
+        : _runtimePlatform.isAndroid
+            ? AndroidSettings(
+                accuracy: LocationAccuracy.best,
+                intervalDuration: const Duration(seconds: 1))
+            : const LocationSettings(accuracy: LocationAccuracy.best);
+    return Geolocator.getPositionStream(locationSettings: settings).map(
+      (p) => LocationFix(
+          latitude: p.latitude,
+          longitude: p.longitude,
+          timestamp: p.timestamp,
+          accuracyMeters: p.accuracy),
+    );
+  }
 
   @override
   Future<LocationServiceStartResult> start(AppConfig config) async {

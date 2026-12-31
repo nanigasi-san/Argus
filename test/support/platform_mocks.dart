@@ -8,7 +8,8 @@ const MethodChannel _urlLauncherChannel =
 
 Future<void> mockDefaultConfigAsset() async {
   TestWidgetsFlutterBinding.ensureInitialized();
-  final bytes = await File('assets/config/default_config.json').readAsBytes();
+  rootBundle.clear();
+  final bytes = File('assets/config/default_config.json').readAsBytesSync();
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMessageHandler('flutter/assets', (ByteData? message) async {
     final key = const StringCodec().decodeMessage(message);

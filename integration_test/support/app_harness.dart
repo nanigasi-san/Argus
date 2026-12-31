@@ -57,6 +57,7 @@ class HarnessBuilder {
       ),
       permissionCoordinator: permissionCoordinator,
       compassService: compassService,
+      snoozeReminderClient: const HarnessSnoozeReminderClient(),
     );
 
     GeoModel? geoModel;
@@ -165,6 +166,23 @@ class HarnessVibrationPlayer implements VibrationPlayer {
 
   @override
   Future<void> stop() async {}
+}
+
+class HarnessSnoozeReminderClient implements SnoozeReminderClient {
+  const HarnessSnoozeReminderClient();
+
+  @override
+  Future<bool> supportsAlarmKit() async => true;
+
+  @override
+  Future<bool> prepareSnooze() async => true;
+
+  @override
+  Future<String?> scheduleSnooze({int durationSeconds = 60}) async =>
+      'AlarmKit';
+
+  @override
+  Future<void> cancelSnooze() async {}
 }
 
 class HarnessPermissionGateway implements PermissionGateway {

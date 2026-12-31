@@ -71,5 +71,44 @@ void main() {
       expect(decoded[0]['status'], 'inner');
       expect(decoded[1]['status'], 'outer');
     });
+
+    test('caps retained records at maxRecords and supports clear', () async {
+      final logger = EventLogger(maxRecords: 3);
+      for (var i = 0; i < 5; i++) {
+        await logger.logLocationFix(
+          LocationFix(
+            timestamp: DateTime.utc(2026, 1, 1, 0, 0, i),
+            latitude: 35.0 + i,
+            longitude: 139.0,
+            accuracyMeters: 5.0,
+          ),
+        );
+      }
+
+      expect(logger.recordCount, 3);
+      final decoded = jsonDecode(await logger.exportJsonl()) as List;
+      expect(decoded.length, 3);
+      expect(decoded.first['lat'], 37.0);
+      expect(decoded.last['lat'], 39.0);
+
+      logger.clear();
+      expect(logger.recordCount, 0);
+      expect(await logger.exportJsonl(), '[]');
+    });
+
+    test('exportJsonl offloads large record batches via isolate', () async {
+      final logger = EventLogger();
+      for (var i = 0; i < 60; i++) {
+        await logger.logStateChange(
+          StateSnapshot(
+            status: LocationStateStatus.inner,
+            timestamp: DateTime.utc(2026, 1, 1, 0, 0, i),
+          ),
+        );
+      }
+
+      final decoded = jsonDecode(await logger.exportJsonl()) as List;
+      expect(decoded.length, 60);
+    });
   });
 }

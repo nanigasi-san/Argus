@@ -173,9 +173,14 @@ void main() {
       await tester.tap(find.byKey(const Key('usageModeNextButton')));
       await tester.pumpAndSettle();
 
-      expect(find.text('監視開始前に位置情報の設定が必要です'), findsOneWidget);
-      expect(find.text('監視開始前に設定する'), findsOneWidget);
-      expect(find.text('通知を許可'), findsOneWidget);
+      expect(
+          find.byKey(const Key('monitoring-permission-card')), findsOneWidget);
+      expect(find.byKey(const Key('permission-item-location-services')),
+          findsNothing);
+      expect(find.byKey(const Key('permission-item-location-always')),
+          findsOneWidget);
+      expect(
+          find.byKey(const Key('permission-item-notification')), findsOneWidget);
 
       await _tryTakeScreenshot(binding, 'home-permission-card');
     });
@@ -196,7 +201,8 @@ void main() {
       await tester.tap(find.byKey(const Key('usageModeNextButton')));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('監視開始前に設定する'));
+      await tester
+          .tap(find.byKey(const Key('permission-item-location-always')));
       await tester.pumpAndSettle();
 
       expect(find.text('バックグラウンド位置情報の開示'), findsOneWidget);
@@ -228,7 +234,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('設定'), findsOneWidget);
-      expect(find.text('監視を開始できる状態です。'), findsOneWidget);
+      expect(find.byKey(const Key('monitoring-permission-card')), findsNothing);
       expect(find.text('境界バッファ距離'), findsOneWidget);
       if (defaultTargetPlatform == TargetPlatform.iOS) {
         await tester.scrollUntilVisible(
@@ -241,6 +247,34 @@ void main() {
       }
 
       await _tryTakeScreenshot(binding, 'settings-form');
+
+      final incompleteController = HarnessBuilder.buildController(
+        hasGeoJson: true,
+        permissionState: const MonitoringPermissionState(
+          notificationStatus: PermissionStatus.granted,
+          locationWhenInUseStatus: PermissionStatus.granted,
+          locationAlwaysStatus: PermissionStatus.denied,
+          locationServicesEnabled: true,
+        ),
+      );
+      addTearDown(incompleteController.dispose);
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: incompleteController,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            home: SettingsPage(key: UniqueKey()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+          find.byKey(const Key('monitoring-permission-card')), findsOneWidget);
+      expect(find.byKey(const Key('permission-item-location-always')),
+          findsOneWidget);
+      expect(find.byKey(const Key('permission-item-notification')),
+          findsNothing);
+      await _tryTakeScreenshot(binding, 'settings-incomplete-permissions');
     });
 
     testWidgets('qr page shows retry UI when camera permission is denied',
@@ -283,6 +317,8 @@ void main() {
 
       await tester.tap(find.byType(PopupMenuButton<int>));
       await tester.pumpAndSettle();
+      expect(find.text('GARMINに送る'), findsNothing);
+      await _tryTakeScreenshot(binding, 'home-overflow-menu');
       await tester.tap(find.text('設定'));
       await tester.pumpAndSettle();
 

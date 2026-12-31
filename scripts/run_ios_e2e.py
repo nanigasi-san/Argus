@@ -70,6 +70,19 @@ def wait_for_vm_service(device, executable, pid, started, report, timeout=120):
     raise TimeoutError(f"No saved VM Service URI for PID {pid} within {timeout}s")
 
 
+def install_app(device, app, timeout=90, attempts=3):
+    for attempt in range(1, attempts + 1):
+        try:
+            subprocess.run(["xcrun", "simctl", "install", device, str(app)],
+                           check=True, timeout=timeout)
+            return
+        except subprocess.TimeoutExpired:
+            if attempt >= attempts:
+                raise
+            print(f"[install] simctl install timed out after {timeout}s; retrying ({attempt + 1}/{attempts})",
+                  flush=True)
+
+
 def run_e2e(device, report, boot_simulator=False):
     # Build once; the generated target registers every discovered E2E file.
     print("[build] Building all iOS E2E suites", flush=True)
@@ -89,8 +102,7 @@ def run_e2e(device, report, boot_simulator=False):
     bundle = info["CFBundleIdentifier"]
     executable = info["CFBundleExecutable"]
     (report / "bundle-id.txt").write_text(bundle, encoding="utf-8")
-    subprocess.run(["xcrun", "simctl", "install", device, str(APP)],
-                   check=True, timeout=120)
+    install_app(device, APP)
 
     # Match both the new PID and its launch time, never a previous app's URI.
     started = datetime.now().astimezone().replace(microsecond=0)

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../app_controller.dart';
+import '../app_links.dart';
 import '../io/file_picker_cancellation.dart';
 import '../garmin/garmin_course_encoder.dart';
 import '../garmin/garmin_course_selection.dart';
@@ -426,7 +427,39 @@ class _GarminTransferPageState extends State<GarminTransferPage>
               title: '操作を完了できませんでした',
               detail: _error!,
               color: colors.error,
-              backgroundColor: const Color(0xFFFFF0F0)),
+              backgroundColor: const Color(0xFFFFF0F0),
+              footer: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton.icon(
+                    key: const Key('garminErrorStoreButton'),
+                    onPressed: _openGarminStore,
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                    label: const Text('Connect IQ Storeを開く'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: _garminAccent,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                  TextButton.icon(
+                    key: const Key('garminErrorGuideButton'),
+                    onPressed: _openGarminGuide,
+                    icon: const Icon(Icons.menu_book_outlined, size: 16),
+                    label: const Text('初回設定ガイド'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: _garminAccent,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ],
+              )),
         ],
         const SizedBox(height: 20),
         ConstrainedBox(
@@ -781,7 +814,48 @@ class _GarminTransferPageState extends State<GarminTransferPage>
     ]);
   }
 
+  Future<void> _openGarminStore() async {
+    var opened = false;
+    try {
+      opened = await openGarminConnectIqStore();
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Connect IQ Storeを開けませんでした。Connect IQアプリで「ARGUS」を検索してください。',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openGarminGuide() async {
+    var opened = false;
+    try {
+      opened = await openGarminUsageGuide();
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'GARMIN設定ガイドを開けませんでした。ブラウザで公式サイトをご確認ください。',
+          ),
+        ),
+      );
+    }
+  }
+
   Widget _setupHelp() {
+    final bodyStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: _garminMuted,
+          fontWeight: FontWeight.w400,
+          height: 1.5,
+        );
     return Card(
       margin: EdgeInsets.zero,
       elevation: 0,
@@ -791,6 +865,7 @@ class _GarminTransferPageState extends State<GarminTransferPage>
         borderRadius: BorderRadius.circular(12),
       ),
       child: ExpansionTile(
+        key: const Key('garminSetupHelpTile'),
         title: const Text('初めてGARMINで使う場合'),
         leading: const Icon(Icons.help_outline),
         textColor: _garminText,
@@ -798,20 +873,56 @@ class _GarminTransferPageState extends State<GarminTransferPage>
         collapsedIconColor: _garminMuted,
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
-          Text(
-            '時計にARGUS Data Fieldをインストールし、Runのデータ画面へ1項目で追加して一度表示してください。',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: _garminMuted,
-                  fontWeight: FontWeight.w400,
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '時計用のARGUS Data Field（スマホ版とは別のアプリ）をインストールし、以下の順で設定してください。',
+                  style: bodyStyle,
                 ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'お使いの機種はConnect IQ StoreのARGUS対応機種一覧で確認できます。',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: _garminMuted,
-                  fontWeight: FontWeight.w400,
+                const SizedBox(height: 8),
+                Text(
+                  '1. Connect IQ Storeから時計にARGUS Data Fieldをインストール・同期\n'
+                  '2. 時計の通常のRunのデータ画面に「1項目」でARGUSを追加し、一度表示（初回のみ）\n'
+                  '3. この画面から範囲を送信し、「保存・照合済み」の確認後にRunを開始',
+                  style: bodyStyle,
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  'Forerunner 55 / ForeAthlete 55で実機確認済みです。その他の機種は試験対応となり、Connect IQ Storeの対応デバイス欄で確認できます。',
+                  style: bodyStyle,
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('openGarminStoreButton'),
+                      onPressed: _openGarminStore,
+                      icon: const Icon(Icons.open_in_new, size: 17),
+                      label: const Text('Connect IQ Storeで開く'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _garminAccent,
+                        side: const BorderSide(color: _garminAccent),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('openGarminGuideButton'),
+                      onPressed: _openGarminGuide,
+                      icon: const Icon(Icons.menu_book_outlined, size: 17),
+                      label: const Text('初回設定ガイド・動画'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _garminNavy,
+                        side: const BorderSide(color: Color(0xFFC5D2E0)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -841,6 +952,7 @@ class _GarminTransferPageState extends State<GarminTransferPage>
     required String detail,
     Color color = const Color(0xFF3A587C),
     Color backgroundColor = _garminNeutralSurface,
+    Widget? footer,
   }) {
     final theme = Theme.of(context);
     return _panel(
@@ -861,6 +973,10 @@ class _GarminTransferPageState extends State<GarminTransferPage>
                     color: _garminMuted,
                     fontWeight: FontWeight.w400,
                   )),
+              if (footer != null) ...[
+                const SizedBox(height: 8),
+                footer,
+              ],
             ],
           ),
         ),

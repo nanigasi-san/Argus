@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
@@ -144,7 +145,7 @@ void main() {
           vibrationPlayer: FakeVibrationPlayer(),
         ),
       );
-      controller.debugSeed(config: _testConfig());
+      controller.debugSeed(config: _testConfig(), developerMode: true);
 
       final started = await controller.startAlarmPreview(0.4);
 
@@ -193,6 +194,7 @@ void main() {
       final failingController = _buildController(
         permissionCoordinator: failingCoordinator,
       );
+      failingController.debugSeed(developerMode: true);
 
       expect(await failingController.openPermissionSettings(), isFalse);
       expect(failingCoordinator.openSettingsCount, 1);
@@ -224,6 +226,7 @@ void main() {
       controller.debugSeed(
         config: _testConfig(),
         geoJson: _squareModel(),
+        developerMode: true,
         permissionState: const MonitoringPermissionState(
           notificationStatus: PermissionStatus.granted,
           locationWhenInUseStatus: PermissionStatus.granted,
@@ -271,6 +274,7 @@ void main() {
       controller.debugSeed(
         config: _testConfig(),
         geoJson: _squareModel(),
+        developerMode: true,
         permissionState: _grantedMonitoringPermissionState(),
       );
 
@@ -369,6 +373,7 @@ void main() {
         alarmVolumeClient: alarmVolumeClient,
         isAndroid: true,
       );
+      controller.debugSeed(developerMode: true);
 
       final canStart = await controller.canStartWithCurrentAlarmVolume();
 
@@ -395,6 +400,7 @@ void main() {
         alarmVolumeClient: alarmVolumeClient,
         isAndroid: true,
       );
+      controller.debugSeed(developerMode: true);
 
       final canStart = await controller.canStartWithCurrentAlarmVolume();
 
@@ -420,6 +426,7 @@ void main() {
         alarmVolumeClient: alarmVolumeClient,
         isAndroid: true,
       );
+      controller.debugSeed(developerMode: true);
 
       final canStart = await controller.canStartWithCurrentAlarmVolume();
 
@@ -472,6 +479,7 @@ void main() {
         alarmVolumeClient: _ThrowingOpenAlarmVolumeClient(),
         isAndroid: true,
       );
+      controller.debugSeed(developerMode: true);
 
       final opened = await controller.openAlarmSoundSettings();
 
@@ -534,6 +542,198 @@ void main() {
       await controller.completeMonitoringPermissionSetup();
 
       expect(controller.lastErrorMessage, contains('常に許可'));
+    });
+
+    test('standby warms GPS without starting the race or writing fixes',
+        () async {
+      final controller = _buildController(
+          permissionCoordinator: _GrantedPermissionCoordinator());
+      controller.debugSeed(developerMode: true);
+      addTearDown(controller.dispose);
+      final gps = controller.locationService as FakeLocationService;
+      final logger = controller.logger as FakeEventLogger;
+      await controller.initialize();
+      expect(gps.standby.hasListener, isFalse);
+      await controller.reloadGeoJsonFromPicker();
+      expect(gps.standby.hasListener, isTrue);
+      await controller.handleAppPaused();
+      expect(gps.standby.hasListener, isFalse);
+      await controller.handleAppResumed();
+      expect(gps.standby.hasListener, isTrue);
+      gps.standby.add(LocationFix(
+          latitude: .5,
+          longitude: .5,
+          timestamp: DateTime.now(),
+          accuracyMeters: 5));
+      expect(controller.snapshot.status, LocationStateStatus.waitStart);
+      expect(controller.isMonitoring, isFalse);
+      expect(logger.fixes, isEmpty);
+      await controller.startMonitoring();
+      expect(gps.standby.hasListener, isFalse);
+      expect(gps.startCount, 1);
+      expect(controller.snapshot.status, LocationStateStatus.inner);
+      expect(logger.fixes.single.monitoringElapsed, Duration.zero);
+      await controller.stopMonitoring();
+      await controller.handleAppResumed();
+      expect(gps.standby.hasListener, isFalse);
+    });
+
+    test('standby waits for permission and stops on disposal', () async {
+      final controller = _buildController(
+        permissionCoordinator: _TrackingPermissionCoordinator(
+          refreshState: const MonitoringPermissionState.unknown(),
+        ),
+      );
+      final gps = controller.locationService as FakeLocationService;
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      expect(gps.standby.hasListener, isFalse);
+      await controller.completeMonitoringPermissionSetup();
+      expect(gps.standby.hasListener, isTrue);
+      controller.dispose();
+      expect(gps.standby.hasListener, isFalse);
+    });
+
+    test('stale standby fix is discarded at start', () async {
+      final controller = _buildController(
+          permissionCoordinator: _GrantedPermissionCoordinator());
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      final gps = controller.locationService as FakeLocationService;
+      gps.standby.add(LocationFix(
+          latitude: .5,
+          longitude: .5,
+          timestamp: DateTime.now().subtract(const Duration(seconds: 3)),
+          accuracyMeters: 5));
+      await controller.startMonitoring();
+      expect((controller.logger as FakeEventLogger).fixes, isEmpty);
+      expect(controller.isMonitoring, isTrue);
+      await controller.stopMonitoring();
+    });
+
+    test('future-timestamped standby fix is discarded at start', () async {
+      final controller = _buildController(
+          permissionCoordinator: _GrantedPermissionCoordinator());
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      final gps = controller.locationService as FakeLocationService;
+      gps.standby.add(LocationFix(
+          latitude: .5,
+          longitude: .5,
+          timestamp: DateTime.now().add(const Duration(seconds: 5)),
+          accuracyMeters: 5));
+      await controller.startMonitoring();
+      expect((controller.logger as FakeEventLogger).fixes, isEmpty);
+      expect(controller.isMonitoring, isTrue);
+      await controller.stopMonitoring();
+    });
+
+    test('standby stream error clears cached fix and logs warning', () async {
+      final controller = _buildController(
+          permissionCoordinator: _GrantedPermissionCoordinator());
+      controller.debugSeed(developerMode: true);
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      final gps = controller.locationService as FakeLocationService;
+      gps.standby.add(LocationFix(
+          latitude: .5,
+          longitude: .5,
+          timestamp: DateTime.now(),
+          accuracyMeters: 5));
+      gps.standby.addError(StateError('gps unavailable'));
+      expect(
+        controller.logs.any(
+          (entry) =>
+              entry.tag == 'GPS' &&
+              entry.message.contains('Standby location unavailable'),
+        ),
+        isTrue,
+      );
+      await controller.startMonitoring();
+      expect((controller.logger as FakeEventLogger).fixes, isEmpty);
+      expect(controller.isMonitoring, isTrue);
+      await controller.stopMonitoring();
+    });
+
+    test('standby restarts when startMonitoring fails to start GPS', () async {
+      final config = _testConfig();
+      final gps = FakeLocationService(
+        startResult: const LocationServiceStartResult(
+          status: LocationServiceStartStatus.error,
+          message: 'failed',
+        ),
+      );
+      final controller = AppController(
+        stateMachine: StateMachine(config: config),
+        locationService: gps,
+        fileManager: FakeFileManager(config: config),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      expect(gps.standby.hasListener, isTrue);
+      await controller.startMonitoring();
+      expect(controller.isMonitoring, isFalse);
+      expect(gps.standby.hasListener, isTrue);
+    });
+
+    test('standby starts after loading GeoJSON from QR code', () async {
+      final tempDir = await Directory.systemTemp.createTemp('argus_qr_standby');
+      final originalPathProvider = PathProviderPlatform.instance;
+      PathProviderPlatform.instance = _FakePathProviderPlatform(tempDir.path);
+      addTearDown(() async {
+        PathProviderPlatform.instance = originalPathProvider;
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final bundle = await encodeGeoJson(const GeoJsonQrEncodeInput(
+        geoJson: _squareGeoJson,
+        sourceFileName: 'qr_standby.geojson',
+        scheme: GeoJsonQrScheme.agz1,
+      ));
+      final controller = _buildController(
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+      final gps = controller.locationService as FakeLocationService;
+      await controller.initialize();
+      expect(gps.standby.hasListener, isFalse);
+
+      final loaded = await controller.reloadGeoJsonFromQr(bundle.qrTexts.first);
+      expect(loaded, isTrue);
+      expect(gps.standby.hasListener, isTrue);
+    });
+
+    test('openLocationSettings returns false and logs warning on error',
+        () async {
+      final coordinator = _TrackingPermissionCoordinator(
+        openLocationSettingsError: StateError('settings failed'),
+      );
+      final controller = _buildController(permissionCoordinator: coordinator);
+      controller.debugSeed(developerMode: true);
+      addTearDown(controller.dispose);
+
+      final opened = await controller.openLocationSettings();
+
+      expect(opened, isFalse);
+      expect(coordinator.openLocationSettingsCount, 1);
+      expect(
+        controller.logs.any(
+          (entry) => entry.message.contains('Failed to open location settings'),
+        ),
+        isTrue,
+      );
     });
 
     test('loading new GeoJSON resets to init and stops alarm', () async {
@@ -629,6 +829,7 @@ void main() {
       );
       controller.debugSeed(
         config: config,
+        developerMode: true,
         snapshot: StateSnapshot(
           status: LocationStateStatus.outer,
           timestamp: DateTime.utc(2024, 1, 1),
@@ -643,6 +844,31 @@ void main() {
       expect(vibration.startCount, 2);
       expect(controller.logs.last.message,
           'Alarm playback reasserted after app resume.');
+    });
+
+    test('locking during resume keeps the active warning playing', () async {
+      final alarm = FakeAlarmPlayer();
+      final notifier = Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: alarm,
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+      final controller = support.buildTestController(
+        notifier: notifier,
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+        snapshot: StateSnapshot(
+          status: LocationStateStatus.outer,
+          timestamp: DateTime.utc(2024),
+          geoJsonLoaded: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+      await notifier.notifyOuter();
+      final resume = controller.handleAppResumed();
+      await controller.handleAppPaused();
+      await resume;
+      expect(alarm.playCount, 1);
+      expect(alarm.stopCount, 0);
     });
 
     test('handleAppResumed logs reassertion failures', () async {
@@ -663,6 +889,7 @@ void main() {
       );
       controller.debugSeed(
         config: config,
+        developerMode: true,
         snapshot: StateSnapshot(
           status: LocationStateStatus.outer,
           timestamp: DateTime.utc(2024, 1, 1),
@@ -748,6 +975,195 @@ void main() {
       expect(controller.isAlarmSnoozed, isFalse);
       expect(alarm.playCount, 2);
       expect(vibration.startCount, 2);
+    });
+
+    testWidgets('failed snooze playback retries once and returns to alarming',
+        (tester) async {
+      final alarm = _AppControllerFailSecondStartAlarmPlayer();
+      final notifier = Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: alarm,
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+      final controller = support.buildTestController(
+        hasGeoJson: true,
+        notifier: notifier,
+        snapshot: StateSnapshot(
+          status: LocationStateStatus.outer,
+          timestamp: DateTime.utc(2024),
+          geoJsonLoaded: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+      await notifier.notifyOuter();
+      await controller.snoozeAlarmForOneMinute();
+      await tester.pump(const Duration(minutes: 1));
+      expect(alarm.playCount, 2);
+      expect(controller.isAlarmSnoozed, isTrue);
+      await tester.pump(const Duration(seconds: 3));
+      expect(alarm.playCount, 3);
+      expect(controller.isAlarmSnoozed, isFalse);
+    });
+
+    test('iOS initialize tolerates supportsAlarmKit failure', () async {
+      final snoozeClient = support.RecordingSnoozeReminderClient(
+        throwOnSupportsAlarmKit: true,
+      );
+      final controller = support.buildTestController(
+        developerMode: true,
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+        snoozeReminderClient: snoozeClient,
+        isIOS: true,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+
+      expect(controller.recommendIOS26, isFalse);
+      expect(
+        snoozeClient.calls,
+        ['cancelSnooze', 'supportsAlarmKit'],
+      );
+      expect(
+        controller.logs.any(
+          (entry) =>
+              entry.message.startsWith('AlarmKit capability check failed:'),
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets(
+        'iOS foreground snooze cancels AlarmKit before resuming in-app alarm',
+        (tester) async {
+      final events = <String>[];
+      final alarm = _EventRecordingAlarmPlayer(events);
+      final snoozeClient = support.RecordingSnoozeReminderClient(
+        scheduleMethod: 'AlarmKit',
+        onCall: events.add,
+      );
+      final notifier = Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: alarm,
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+      final controller = support.buildTestController(
+        hasGeoJson: true,
+        notifier: notifier,
+        snoozeReminderClient: snoozeClient,
+        isIOS: true,
+        snapshot: StateSnapshot(
+          status: LocationStateStatus.outer,
+          timestamp: DateTime.utc(2024),
+          geoJsonLoaded: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await notifier.notifyOuter();
+      await controller.snoozeAlarmForOneMinute();
+      events.clear();
+
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pump();
+
+      expect(controller.isAlarmSnoozed, isFalse);
+      expect(events, ['cancelSnooze', 'start']);
+    });
+
+    testWidgets(
+        'iOS background AlarmKit snooze waits for foreground resume before in-app alarm',
+        (tester) async {
+      final events = <String>[];
+      final alarm = _EventRecordingAlarmPlayer(events);
+      final snoozeClient = support.RecordingSnoozeReminderClient(
+        scheduleMethod: 'AlarmKit',
+        onCall: events.add,
+      );
+      final notifier = Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: alarm,
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+      final controller = support.buildTestController(
+        hasGeoJson: true,
+        notifier: notifier,
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+        snoozeReminderClient: snoozeClient,
+        isIOS: true,
+        snapshot: StateSnapshot(
+          status: LocationStateStatus.outer,
+          timestamp: DateTime.utc(2024),
+          geoJsonLoaded: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await notifier.notifyOuter();
+      await controller.snoozeAlarmForOneMinute();
+      await controller.handleAppPaused();
+      events.clear();
+
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pump();
+
+      // System AlarmKit owns playback while screen is locked/backgrounded.
+      expect(controller.isAlarmSnoozed, isTrue);
+      expect(events, isEmpty);
+
+      // Returning to foreground cancels AlarmKit and resumes in-app alarm.
+      await controller.handleAppResumed();
+      expect(controller.isAlarmSnoozed, isFalse);
+      expect(events, ['cancelSnooze', 'start']);
+    });
+
+    testWidgets('uses configured alarmSnoozeSeconds for timer and AlarmKit',
+        (tester) async {
+      final snoozeClient = support.RecordingSnoozeReminderClient(
+        scheduleMethod: 'AlarmKit',
+      );
+      final alarm = FakeAlarmPlayer();
+      final notifier = Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: alarm,
+        vibrationPlayer: FakeVibrationPlayer(),
+      );
+      final config = AppConfig(
+        innerBufferM: 5,
+        leaveConfirmSamples: 1,
+        leaveConfirmSeconds: 1,
+        gpsAccuracyBadMeters: 50,
+        sampleIntervalS: const {'fast': 1},
+        alarmVolume: 1.0,
+        alarmSnoozeSeconds: 20,
+      );
+      final controller = support.buildTestController(
+        hasGeoJson: true,
+        config: config,
+        notifier: notifier,
+        snoozeReminderClient: snoozeClient,
+        isIOS: true,
+        snapshot: StateSnapshot(
+          status: LocationStateStatus.outer,
+          timestamp: DateTime.utc(2024),
+          geoJsonLoaded: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await notifier.notifyOuter();
+      await controller.snoozeAlarmForOneMinute();
+
+      expect(snoozeClient.scheduledDurations, [20]);
+      expect(controller.isAlarmSnoozed, isTrue);
+
+      await tester.pump(const Duration(seconds: 19));
+      expect(controller.isAlarmSnoozed, isTrue);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(controller.isAlarmSnoozed, isFalse);
+      expect(alarm.playCount, 2);
     });
 
     testWidgets('snooze does not resume after returning to safe zone',
@@ -862,7 +1278,7 @@ void main() {
 
       await controller.stopMonitoring();
 
-      expect(notifications.cancelledIds, [1001]);
+      expect(notifications.cancelledIds, [1003, 1001]);
       expect(alarm.stopCount, 1);
       expect(vibration.stopCount, 1);
       expect(locationService.stopped, isTrue);
@@ -922,6 +1338,7 @@ void main() {
       controller.debugSeed(
         config: config,
         geoJson: _squareModel(),
+        developerMode: true,
         permissionState: _grantedMonitoringPermissionState(),
       );
       await controller.startMonitoring();
@@ -940,7 +1357,8 @@ void main() {
       logger.allowLocationLog.complete();
       await Future<void>.delayed(Duration.zero);
 
-      expect(notifications.shownIds, isEmpty);
+      expect(notifications.shownIds, [Notifier.monitoringNotificationId]);
+      expect(notifications.shownIds, isNot(contains(Notifier.outerNotificationId)));
       expect(alarm.playCount, 0);
       expect(vibration.startCount, 0);
       expect(alarm.stopCount, 1);
@@ -983,7 +1401,7 @@ void main() {
 
       await controller.stopMonitoring();
       expect(controller.isAlarmSnoozed, isFalse);
-      expect(notifications.cancelledIds, [1001]);
+      expect(notifications.cancelledIds, [1003, 1001]);
       expect(alarm.stopCount, 2);
       expect(vibration.stopCount, 2);
 
@@ -1030,7 +1448,7 @@ void main() {
       await controller.handleAppTermination();
 
       expect(locationService.stopped, isTrue);
-      expect(notifications.cancelledIds, [1001]);
+      expect(notifications.cancelledIds, [1003, 1001]);
       expect(alarm.stopCount, 1);
       expect(vibration.stopCount, 1);
       expect(controller.isAlarmSnoozed, isFalse);
@@ -1524,14 +1942,603 @@ void main() {
           contains(r'C:\Users\kaito\Pictures\qr.png'));
     });
 
-    test('log list is capped at 200 entries', () {
-      final controller = _buildController();
+    test('log list is capped at 200 entries in developer mode', () async {
+      final controller = _buildController(
+        permissionCoordinator: _TrackingPermissionCoordinator(
+          openSettingsError: StateError('fail'),
+        ),
+      );
+      controller.setDeveloperMode(true);
 
       for (var i = 0; i < 205; i++) {
-        controller.setDeveloperMode(i.isEven);
+        await controller.openPermissionSettings();
       }
 
       expect(controller.logs.length, 200);
+    });
+
+    test('default mode skips logging and disabling developer mode clears logs',
+        () async {
+      final controller = _buildController(
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+      final gps = controller.locationService as FakeLocationService;
+      final logger = controller.logger as FakeEventLogger;
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      await controller.startMonitoring();
+      gps.add(
+        LocationFix(
+          latitude: 0.5,
+          longitude: 0.5,
+          accuracyMeters: 5,
+          timestamp: DateTime.utc(2026, 1, 1),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(controller.developerMode, isFalse);
+      expect(controller.logs, isEmpty);
+      expect(logger.fixes, isEmpty);
+      expect(logger.stateChanges, isEmpty);
+
+      controller.setDeveloperMode(true);
+      gps.add(
+        LocationFix(
+          latitude: 0.5,
+          longitude: 0.5,
+          accuracyMeters: 5,
+          timestamp: DateTime.utc(2026, 1, 1, 0, 0, 2),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.logs, isNotEmpty);
+      expect(logger.fixes.length, 1);
+      expect(logger.stateChanges.length, 1);
+
+      controller.setDeveloperMode(false);
+      expect(controller.logs, isEmpty);
+      expect(logger.recordCount, 0);
+      await controller.stopMonitoring();
+    });
+
+    test('compass ignores sub-degree jitter and avoids full notifyListeners',
+        () async {
+      final compass = support.FakeCompassService();
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: FakeLocationService(),
+        fileManager: FakeFileManager(config: _testConfig()),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+        compassService: compass,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await compass.dispose();
+      });
+
+      controller.setDeveloperMode(true);
+      var controllerNotifies = 0;
+      var compassNotifies = 0;
+      controller.addListener(() => controllerNotifies += 1);
+      controller.compassListenable.addListener(() => compassNotifies += 1);
+
+      compass.add(100.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 100.0);
+      expect(compassNotifies, 1);
+
+      // Sub-degree jitter is ignored.
+      compass.add(100.4);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 100.0);
+      expect(compassNotifies, 1);
+
+      // Large turn (>= 15 deg) updates immediately without firing full notifyListeners.
+      compass.add(130.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 130.0);
+      expect(compassNotifies, 2);
+      expect(controllerNotifies, 0);
+
+      // Small turn (1..14.9 deg) inside 50ms window flushes via trailing timer.
+      compass.add(135.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 130.0);
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+      expect(controller.compassHeadingDeg, 135.0);
+
+      // Non-finite heading is treated as unavailable instead of NaN.
+      compass.add(double.nan);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassAvailable, isFalse);
+      expect(controller.compassHeadingDeg, isNull);
+
+      // Backgrounding pauses compass and resuming restores it.
+      compass.add(45.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 45.0);
+      await controller.handleAppPaused();
+      expect(controller.compassAvailable, isFalse);
+      await controller.handleAppResumed();
+      compass.add(180.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassHeadingDeg, 180.0);
+    });
+
+    test('large GeoJSON file validates via isolate cleanly', () async {
+      const vertices = 300;
+      final circle = List<List<double>>.generate(vertices + 1, (i) {
+        final k = i % vertices;
+        final rad = 2 * math.pi * k / vertices;
+        return [
+          double.parse((139.0 + 0.01 * math.cos(rad)).toStringAsFixed(6)),
+          double.parse((35.0 + 0.01 * math.sin(rad)).toStringAsFixed(6)),
+        ];
+      });
+      final largeGeoJson = jsonEncode({
+        'type': 'FeatureCollection',
+        'features': [
+          {
+            'type': 'Feature',
+            'properties': {'name': 'Large Course'},
+            'geometry': {
+              'type': 'Polygon',
+              'coordinates': [circle],
+            },
+          }
+        ],
+      });
+      expect(largeGeoJson.length, greaterThan(4096));
+
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: FakeLocationService(),
+        fileManager: _CustomGeoJsonFileManager(
+          config: _testConfig(),
+          geoJson: largeGeoJson,
+        ),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+
+      expect(controller.geoJsonLoaded, isTrue);
+      expect(controller.lastErrorMessage, isNull);
+    });
+
+    test(
+        'large invalid GeoJSON validated via isolate surfaces same error without corrupting loaded course',
+        () async {
+      // Self-intersecting bowtie padded beyond 4096 bytes
+      final paddedName = 'X' * 4200;
+      final invalidLargeGeoJson = jsonEncode({
+        'type': 'FeatureCollection',
+        'features': [
+          {
+            'type': 'Feature',
+            'properties': {'name': paddedName},
+            'geometry': {
+              'type': 'Polygon',
+              'coordinates': [
+                [
+                  [0.0, 0.0],
+                  [1.0, 1.0],
+                  [1.0, 0.0],
+                  [0.0, 1.0],
+                  [0.0, 0.0],
+                ]
+              ],
+            },
+          }
+        ],
+      });
+      expect(invalidLargeGeoJson.length, greaterThan(4096));
+
+      final inlineInvalidGeoJson = jsonEncode({
+        'type': 'FeatureCollection',
+        'features': [
+          {
+            'type': 'Feature',
+            'properties': {'name': 'Short'},
+            'geometry': {
+              'type': 'Polygon',
+              'coordinates': [
+                [
+                  [0.0, 0.0],
+                  [1.0, 1.0],
+                  [1.0, 0.0],
+                  [0.0, 1.0],
+                  [0.0, 0.0],
+                ]
+              ],
+            },
+          }
+        ],
+      });
+      expect(inlineInvalidGeoJson.length, lessThan(4096));
+
+      final inlineController = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: FakeLocationService(),
+        fileManager: _CustomGeoJsonFileManager(
+          config: _testConfig(),
+          geoJson: inlineInvalidGeoJson,
+        ),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(inlineController.dispose);
+      await inlineController.initialize();
+      await inlineController.reloadGeoJsonFromPicker();
+
+      final isolateController = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: FakeLocationService(),
+        fileManager: _CustomGeoJsonFileManager(
+          config: _testConfig(),
+          geoJson: invalidLargeGeoJson,
+        ),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      isolateController.debugSeed(geoJson: _squareModel());
+      addTearDown(isolateController.dispose);
+      await isolateController.initialize();
+      await isolateController.reloadGeoJsonFromPicker();
+
+      expect(isolateController.lastErrorMessage, isNotNull);
+      expect(
+        isolateController.lastErrorMessage,
+        inlineController.lastErrorMessage,
+      );
+      // Previously loaded valid course remains intact
+      expect(isolateController.geoJsonLoaded, isTrue);
+    });
+
+    test(
+        'backgrounding while OUTER pauses compass without stopping GPS monitoring or active alarm',
+        () async {
+      final compass = support.FakeCompassService();
+      final alarm = FakeAlarmPlayer();
+      final gps = FakeLocationService();
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: gps,
+        fileManager: FakeFileManager(config: _testConfig()),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: alarm,
+          vibrationPlayer: FakeVibrationPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+        compassService: compass,
+      );
+      addTearDown(() async {
+        await controller.stopMonitoring();
+        controller.dispose();
+      });
+
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      await controller.startMonitoring();
+
+      final base = DateTime.utc(2026, 12, 30);
+      gps.add(LocationFix(
+        latitude: 2.0,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base,
+      ));
+      gps.add(LocationFix(
+        latitude: 2.0,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base.add(const Duration(seconds: 2)),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.snapshot.status, LocationStateStatus.outer);
+      expect(alarm.playCount, 1);
+      final stopsBeforePause = alarm.stopCount;
+      final gpsStopsBeforePause = gps.stopCount;
+
+      compass.add(90.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassAvailable, isTrue);
+
+      // Pause app (screen lock / background): compass stops, monitoring & alarm MUST continue!
+      await controller.handleAppPaused();
+      expect(controller.compassAvailable, isFalse);
+      expect(controller.isMonitoring, isTrue);
+      expect(gps.stopCount, gpsStopsBeforePause);
+      expect(alarm.stopCount, stopsBeforePause);
+
+      // Live background GPS fixes continue updating state & recovery works in background
+      gps.add(LocationFix(
+        latitude: 2.5,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base.add(const Duration(seconds: 4)),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.snapshot.status, LocationStateStatus.outer);
+      expect(alarm.stopCount, stopsBeforePause);
+
+      // Resuming while still OUTER restores compass and reasserts alarm
+      await controller.handleAppResumed();
+      compass.add(180.0);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassAvailable, isTrue);
+      expect(controller.compassHeadingDeg, 180.0);
+      expect(alarm.playCount, greaterThanOrEqualTo(2));
+
+      // Closing compass stream resets compass state cleanly
+      await compass.dispose();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.compassAvailable, isFalse);
+      expect(controller.compassHeadingDeg, isNull);
+    });
+
+    test('updateBadge is skipped when status has not changed', () async {
+      final trackingNotifier = _BadgeCountingNotifier();
+      final gps = FakeLocationService();
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: gps,
+        fileManager: FakeFileManager(config: _testConfig()),
+        logger: FakeEventLogger(),
+        notifier: trackingNotifier,
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(() async {
+        await controller.stopMonitoring();
+        controller.dispose();
+      });
+
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      await controller.startMonitoring();
+
+      final base = DateTime.utc(2026, 12, 30);
+      for (var i = 0; i < 4; i++) {
+        gps.add(LocationFix(
+          latitude: 0.5,
+          longitude: 0.5,
+          accuracyMeters: 4,
+          timestamp: base.add(Duration(seconds: i)),
+        ));
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(controller.snapshot.status, LocationStateStatus.inner);
+      expect(trackingNotifier.updateBadgeCalls, [LocationStateStatus.inner]);
+
+      // Transition to outerPending -> outer calls updateBadge only on transitions
+      gps.add(LocationFix(
+        latitude: 2.0,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base.add(const Duration(seconds: 5)),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      gps.add(LocationFix(
+        latitude: 2.0,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base.add(const Duration(seconds: 7)),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      gps.add(LocationFix(
+        latitude: 2.0,
+        longitude: 2.0,
+        accuracyMeters: 4,
+        timestamp: base.add(const Duration(seconds: 8)),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(
+        trackingNotifier.updateBadgeCalls,
+        [
+          LocationStateStatus.inner,
+          LocationStateStatus.outerPending,
+          LocationStateStatus.outer,
+        ],
+      );
+    });
+
+    test(
+        'concurrent QR loads discard superseded load and clean up orphaned temp file',
+        () async {
+      final tempDir =
+          await Directory.systemTemp.createTemp('argus_qr_concurrent');
+      final originalPathProvider = PathProviderPlatform.instance;
+      PathProviderPlatform.instance = _FakePathProviderPlatform(tempDir.path);
+      addTearDown(() async {
+        PathProviderPlatform.instance = originalPathProvider;
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final bundle1 = await encodeGeoJson(const GeoJsonQrEncodeInput(
+        geoJson: _squareGeoJson,
+        sourceFileName: 'first.geojson',
+        scheme: GeoJsonQrScheme.agz1,
+      ));
+      final bundle2 = await encodeGeoJson(const GeoJsonQrEncodeInput(
+        geoJson: _squareGeoJson,
+        sourceFileName: 'second.geojson',
+        scheme: GeoJsonQrScheme.agz1,
+      ));
+
+      final controller = _buildController(
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+
+      // Fire two QR loads concurrently: second must win and only one temp file remains
+      final results = await Future.wait<bool>([
+        controller.reloadGeoJsonFromQr(bundle1.qrTexts.first),
+        controller.reloadGeoJsonFromQr(bundle2.qrTexts.first),
+      ]);
+
+      expect(results, [false, true]);
+      expect(controller.geoJsonFileName, 'second.geojson');
+      final files = tempDir.listSync().whereType<File>().toList();
+      expect(files.length, 1);
+    });
+
+    test(
+        'monitoring shows lock-screen notification on start and dismisses on stop/termination',
+        () async {
+      final notifications = FakeLocalNotificationsClient();
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: FakeLocationService(),
+        fileManager: FakeFileManager(config: _testConfig()),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: notifications,
+          alarmPlayer: FakeAlarmPlayer(),
+          vibrationPlayer: FakeVibrationPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      expect(
+        notifications.shownIds.contains(Notifier.monitoringNotificationId),
+        isFalse,
+      );
+
+      await controller.startMonitoring();
+      expect(
+        notifications.shownIds,
+        contains(Notifier.monitoringNotificationId),
+      );
+
+      await controller.stopMonitoring();
+      expect(
+        notifications.cancelledIds,
+        contains(Notifier.monitoringNotificationId),
+      );
+
+      notifications.shownIds.clear();
+      notifications.cancelledIds.clear();
+      await controller.startMonitoring();
+      expect(notifications.shownIds, [Notifier.monitoringNotificationId]);
+      await controller.handleAppTermination();
+      expect(
+        notifications.cancelledIds,
+        contains(Notifier.monitoringNotificationId),
+      );
+    });
+
+    test(
+        'sends forgotten-monitoring reminder once after 3 hours and cancels when stopped early',
+        () async {
+      final notifications = FakeLocalNotificationsClient();
+      final gps = FakeLocationService();
+      final controller = AppController(
+        stateMachine: StateMachine(config: _testConfig()),
+        locationService: gps,
+        fileManager: FakeFileManager(config: _testConfig()),
+        logger: FakeEventLogger(),
+        notifier: Notifier(
+          notificationsClient: notifications,
+          alarmPlayer: FakeAlarmPlayer(),
+          vibrationPlayer: FakeVibrationPlayer(),
+        ),
+        permissionCoordinator: _GrantedPermissionCoordinator(),
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+      await controller.reloadGeoJsonFromPicker();
+      await controller.startMonitoring();
+
+      // Before 3 hours: must NOT fire the reminder.
+      gps.add(LocationFix(
+        latitude: 0.5,
+        longitude: 0.5,
+        accuracyMeters: 5,
+        timestamp: DateTime.utc(2026, 12, 30, 2, 59),
+        monitoringElapsed: const Duration(hours: 2, minutes: 59),
+      ));
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        notifications.shownIds,
+        isNot(contains(Notifier.forgottenReminderNotificationId)),
+      );
+      await controller.stopMonitoring();
+      expect(
+        notifications.cancelledIds,
+        isNot(contains(Notifier.forgottenReminderNotificationId)),
+      );
+
+      // Reaching 3 hours fires the reminder once and dismisses it on stop.
+      notifications.shownIds.clear();
+      notifications.cancelledIds.clear();
+      await controller.startMonitoring();
+      gps.add(LocationFix(
+        latitude: 0.5,
+        longitude: 0.5,
+        accuracyMeters: 5,
+        timestamp: DateTime.utc(2026, 12, 30, 3, 0),
+        monitoringElapsed: const Duration(hours: 3),
+      ));
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        notifications.shownIds
+            .where((id) => id == Notifier.forgottenReminderNotificationId)
+            .length,
+        1,
+      );
+
+      // Subsequent GPS fixes past 3 hours must not duplicate the reminder.
+      gps.add(LocationFix(
+        latitude: 0.5,
+        longitude: 0.5,
+        accuracyMeters: 5,
+        timestamp: DateTime.utc(2026, 12, 30, 3, 1),
+        monitoringElapsed: const Duration(hours: 3, minutes: 1),
+      ));
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        notifications.shownIds
+            .where((id) => id == Notifier.forgottenReminderNotificationId)
+            .length,
+        1,
+      );
+
+      await controller.stopMonitoring();
+      expect(
+        notifications.cancelledIds,
+        contains(Notifier.forgottenReminderNotificationId),
+      );
     });
 
     test('cleanupTempGeoJsonFile deletes temporary file', () async {
@@ -1740,6 +2747,23 @@ class _AlwaysFailAlarmPlayer extends FakeAlarmPlayer {
   }
 }
 
+class _BadgeCountingNotifier extends Notifier {
+  _BadgeCountingNotifier()
+      : super(
+          notificationsClient: FakeLocalNotificationsClient(),
+          alarmPlayer: FakeAlarmPlayer(),
+          vibrationPlayer: FakeVibrationPlayer(),
+        );
+
+  final List<LocationStateStatus> updateBadgeCalls = <LocationStateStatus>[];
+
+  @override
+  Future<void> updateBadge(LocationStateStatus status) async {
+    updateBadgeCalls.add(status);
+    await super.updateBadge(status);
+  }
+}
+
 class _TrackingPermissionCoordinator extends PermissionCoordinator {
   _TrackingPermissionCoordinator({
     MonitoringPermissionState? refreshState,
@@ -1747,6 +2771,7 @@ class _TrackingPermissionCoordinator extends PermissionCoordinator {
     MonitoringPermissionState? notificationState,
     this.openSettingsResult = false,
     this.openSettingsError,
+    this.openLocationSettingsError,
   })  : _refreshState = refreshState ?? _grantedMonitoringPermissionState(),
         _completeState = completeState ?? _grantedMonitoringPermissionState(),
         _notificationState =
@@ -1757,11 +2782,13 @@ class _TrackingPermissionCoordinator extends PermissionCoordinator {
   final MonitoringPermissionState _notificationState;
   final bool openSettingsResult;
   final Object? openSettingsError;
+  final Object? openLocationSettingsError;
 
   int refreshCount = 0;
   int completeSetupCount = 0;
   int requestNotificationCount = 0;
   int openSettingsCount = 0;
+  int openLocationSettingsCount = 0;
 
   @override
   Future<bool> openSettings() async {
@@ -1770,6 +2797,15 @@ class _TrackingPermissionCoordinator extends PermissionCoordinator {
       throw openSettingsError!;
     }
     return openSettingsResult;
+  }
+
+  @override
+  Future<bool> openLocationSettings() async {
+    openLocationSettingsCount += 1;
+    if (openLocationSettingsError != null) {
+      throw openLocationSettingsError!;
+    }
+    return true;
   }
 
   @override
@@ -1890,6 +2926,24 @@ class _EmptyGeoJsonFileManager extends FakeFileManager {
   }
 }
 
+class _CustomGeoJsonFileManager extends FakeFileManager {
+  _CustomGeoJsonFileManager({
+    required super.config,
+    required this.geoJson,
+  });
+
+  final String geoJson;
+
+  @override
+  Future<XFile?> pickGeoJsonFile() async {
+    return XFile.fromData(
+      utf8.encode(geoJson),
+      name: 'large_course.geojson',
+      mimeType: 'application/geo+json',
+    );
+  }
+}
+
 class _ThrowingGeoJsonFileManager extends FakeFileManager {
   _ThrowingGeoJsonFileManager({
     required super.config,
@@ -1920,7 +2974,15 @@ class _FailingPathProviderPlatform extends PathProviderPlatform {
 }
 
 class FakeEventLogger extends EventLogger {
+  final fixes = <LocationFix>[];
   final List<StateSnapshot> stateChanges = <StateSnapshot>[];
+
+  @override
+  void clear() {
+    super.clear();
+    fixes.clear();
+    stateChanges.clear();
+  }
 
   @override
   Future<String> logStateChange(StateSnapshot snapshot) async {
@@ -1930,6 +2992,7 @@ class FakeEventLogger extends EventLogger {
 
   @override
   Future<String> logLocationFix(LocationFix fix) async {
+    fixes.add(fix);
     return 'logged';
   }
 }
@@ -1948,9 +3011,16 @@ class _BlockingLocationLogger extends FakeEventLogger {
   }
 }
 
-class FakeLocationService implements LocationService {
-  FakeLocationService();
+class FakeLocationService implements StandbyLocationService {
+  final standby = StreamController<LocationFix>.broadcast(sync: true);
+  @override
+  Stream<LocationFix> standbyFixes() => standby.stream;
 
+  FakeLocationService({
+    this.startResult = const LocationServiceStartResult.started(),
+  });
+
+  final LocationServiceStartResult startResult;
   final StreamController<LocationFix> _controller =
       StreamController<LocationFix>.broadcast();
 
@@ -1964,9 +3034,9 @@ class FakeLocationService implements LocationService {
 
   @override
   Future<LocationServiceStartResult> start(AppConfig config) async {
-    started = true;
+    started = startResult.status == LocationServiceStartStatus.started;
     startCount += 1;
-    return const LocationServiceStartResult.started();
+    return startResult;
   }
 
   @override
@@ -1994,4 +3064,22 @@ class _FailingStartLocationService implements LocationService {
 
   @override
   Future<void> stop() async {}
+}
+
+class _EventRecordingAlarmPlayer extends FakeAlarmPlayer {
+  _EventRecordingAlarmPlayer(this.events);
+
+  final List<String> events;
+
+  @override
+  Future<void> start() async {
+    events.add('start');
+    await super.start();
+  }
+
+  @override
+  Future<void> stop() async {
+    events.add('stop');
+    await super.stop();
+  }
 }

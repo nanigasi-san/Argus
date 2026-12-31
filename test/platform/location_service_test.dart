@@ -91,8 +91,8 @@ void main() {
     expect(androidSettings.forceLocationManager, isFalse);
     expect(androidSettings.intervalDuration, const Duration(seconds: 3));
     final foreground = androidSettings.foregroundNotificationConfig!;
-    expect(foreground.notificationTitle, 'ARGUSが位置情報を監視中です');
-    expect(foreground.notificationText, '画面を消しても位置情報の追跡は継続されます。');
+    expect(foreground.notificationTitle, 'レース中');
+    expect(foreground.notificationText, 'ARGUSが位置情報を監視しています');
     expect(foreground.notificationChannelName, 'ARGUSバックグラウンド監視');
     expect(foreground.enableWakeLock, isTrue);
     expect(foreground.setOngoing, isTrue);

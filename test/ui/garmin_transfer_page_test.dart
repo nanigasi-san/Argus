@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:argus/app_controller.dart';
+import 'package:argus/app_links.dart';
 import 'package:argus/garmin/garmin_course_payload.dart';
 import 'package:argus/geo/geo_model.dart';
 import 'package:argus/platform/garmin_transfer_client.dart';
@@ -20,6 +21,7 @@ import 'package:provider/provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../support/notifier_fakes.dart';
+import '../support/platform_mocks.dart';
 import '../support/test_doubles.dart';
 
 class _PendingGarminClient extends GarminTransferClient {
@@ -818,5 +820,136 @@ void main() {
 
     expect(find.text('GARMINへ転送しました'), findsOneWidget);
     expect(find.text('転送は完了しましたが、スマホ通知を表示できませんでした。'), findsOneWidget);
+  });
+
+  testWidgets(
+      'setup help opens Connect IQ Store and guide links without losing state',
+      (tester) async {
+    final calls = await mockUrlLauncher(launchResult: true);
+    addTearDown(clearUrlLauncherMock);
+    final client = _PendingGarminClient();
+    final controller = buildTestController(hasGeoJson: true);
+    controller.debugSeed(
+      geoJson: GeoModel.fromGeoJson(_phoneGeoJson),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppController>.value(
+        value: controller,
+        child: MaterialApp(home: GarminTransferPage(client: client)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final helpTile = find.byKey(const Key('garminSetupHelpTile'));
+    await tester.scrollUntilVisible(
+      helpTile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(helpTile);
+    await tester.pumpAndSettle();
+
+    final storeButton = find.byKey(const Key('openGarminStoreButton'));
+    await tester.scrollUntilVisible(
+      storeButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(storeButton);
+    await tester.pumpAndSettle();
+
+    final guideButton = find.byKey(const Key('openGarminGuideButton'));
+    await tester.scrollUntilVisible(
+      guideButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(guideButton);
+    await tester.pumpAndSettle();
+
+    expect(
+      calls.any((c) => c.arguments.toString().contains(garminConnectIqStoreUrl)),
+      isTrue,
+    );
+    expect(
+      calls.any((c) => c.arguments.toString().contains(garminUsageGuideUrl)),
+      isTrue,
+    );
+    await tester.drag(find.byType(ListView), const Offset(0, 600));
+    await tester.pumpAndSettle();
+    expect(find.text('ForeAthlete 55'), findsOneWidget);
+    expect(find.text('境界データの読み込みが完了しました。'), findsOneWidget);
+  });
+
+  testWidgets('shows fallback snackbar when Connect IQ Store link fails',
+      (tester) async {
+    await mockUrlLauncher(launchResult: false);
+    addTearDown(clearUrlLauncherMock);
+    final client = _PendingGarminClient();
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppController>.value(
+        value: buildTestController(),
+        child: MaterialApp(home: GarminTransferPage(client: client)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final helpTile = find.byKey(const Key('garminSetupHelpTile'));
+    await tester.scrollUntilVisible(
+      helpTile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(helpTile);
+    await tester.pumpAndSettle();
+
+    final storeButton = find.byKey(const Key('openGarminStoreButton'));
+    await tester.scrollUntilVisible(
+      storeButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(storeButton);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Connect IQ Storeを開けませんでした。Connect IQアプリで「ARGUS」を検索してください。',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('error panel provides Connect IQ Store and setup guide links',
+      (tester) async {
+    final calls = await mockUrlLauncher(launchResult: true);
+    addTearDown(clearUrlLauncherMock);
+    final client = _PendingGarminClient();
+    await _startTransfer(tester, client, FakeLocalNotificationsClient());
+    client.completion.completeError(
+      PlatformException(code: 'not_installed', message: 'ARGUS Data Field未導入'),
+    );
+    await tester.pumpAndSettle();
+
+    final storeBtn = find.byKey(const Key('garminErrorStoreButton'));
+    final guideBtn = find.byKey(const Key('garminErrorGuideButton'));
+    expect(storeBtn, findsOneWidget);
+    expect(guideBtn, findsOneWidget);
+
+    await tester.ensureVisible(storeBtn);
+    await tester.tap(storeBtn);
+    await tester.pumpAndSettle();
+    expect(
+      calls.any((c) => c.arguments.toString().contains(garminConnectIqStoreUrl)),
+      isTrue,
+    );
   });
 }

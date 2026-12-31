@@ -8,6 +8,7 @@ import 'package:upgrader/upgrader.dart';
 
 import 'app_controller.dart';
 import 'theme/app_theme.dart';
+import 'ui/launch_splash_overlay.dart';
 import 'ui/usage_mode_selection_page.dart';
 
 // coverage:ignore-start
@@ -20,6 +21,7 @@ Future<void> main() async {
   runApp(
     ArgusApp(
       controller: controller,
+      launchSplashDuration: const Duration(seconds: 3),
       upgrader: kDebugMode
           ? null
           : Upgrader(
@@ -36,10 +38,12 @@ class ArgusApp extends StatefulWidget {
     super.key,
     required this.controller,
     this.upgrader,
+    this.launchSplashDuration = Duration.zero,
   });
 
   final AppController controller;
   final Upgrader? upgrader;
+  final Duration launchSplashDuration;
 
   @override
   State<ArgusApp> createState() => _ArgusAppState();
@@ -63,6 +67,8 @@ class _ArgusAppState extends State<ArgusApp> with WidgetsBindingObserver {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       unawaited(widget.controller.handleAppResumed());
+    } else if (state == AppLifecycleState.paused) {
+      unawaited(widget.controller.handleAppPaused());
     } else if (state == AppLifecycleState.detached) {
       // タスク終了時は監視と警報を停止する
       unawaited(widget.controller.handleAppTermination());
@@ -71,14 +77,18 @@ class _ArgusAppState extends State<ArgusApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final home = widget.upgrader == null
-        ? const UsageModeSelectionPage()
-        : UpgradeAlert(
-            upgrader: widget.upgrader!,
-            showIgnore: false,
-            showReleaseNotes: false,
-            child: const UsageModeSelectionPage(),
-          );
+    const selection = UsageModeSelectionPage();
+    final home = LaunchSplashOverlay(
+      duration: widget.launchSplashDuration,
+      child: widget.upgrader == null
+          ? selection
+          : UpgradeAlert(
+              upgrader: widget.upgrader!,
+              showIgnore: false,
+              showReleaseNotes: false,
+              child: selection,
+            ),
+    );
     return ChangeNotifierProvider.value(
       value: widget.controller,
       child: MaterialApp(

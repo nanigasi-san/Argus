@@ -43,6 +43,8 @@ GitHubの [protect-mainルールセット](https://github.com/nanigasi-san/Argus
 未完了・失敗・キャンセルの場合は完了または再実行を待つ。
 管理者を含めバイパス対象は設定していない。
 `Android Release` とCodecovは必須チェックには含めない。
+また、`Garmin Tests` は `paths` フィルタで対象ファイル変更時のみ起動するため、
+無関係なPRで待機状態にならないよう必須チェックには含めない。
 mainの最新状態への追従を要求するstrict設定は有効にしていない。
 
 必須チェックはリポジトリの設定で管理しており、YAML変更だけでは更新されない。
@@ -51,10 +53,12 @@ mainの最新状態への追従を要求するstrict設定は有効にしてい�
 
 ## 実行タイミングとキャンセル
 
-PR作成・再オープン・PRブランチへの追加pushで検証を実行する。
+PR作成・再オープン・PRブランチへの追加push・Ready for review化で検証を実行する。
 PRがない作業ブランチへのpushでは実行せず、mainへのpushでは再実行する。
-現在はDraft PRも通常PRと同じ検証対象であり、Readyにした時だけ実行する
-最適化は導入していない。
+Draft PRでは軽量な `Flutter Tests` のみ実行し、重いビルド・E2E・Garmin Testsは
+Ready for reviewにしたタイミングで起動してランナー消費を抑える。
+診断用Artifact（ログ・`.xcresult`・スクリーンショット）は失敗時と手動実行時のみ保存し、
+保持期間を7日間に短縮している。
 
 6つの検証ワークフローに `concurrency` と `cancel-in-progress: true` を設定し、
 同じワークフロー・同じブランチの新しい実行が始まると古い実行をキャンセルする。
@@ -64,7 +68,8 @@ PRがない作業ブランチへのpushでは実行せず、mainへのpushでは
 
 ## GARMINのビルドとSimulatorテスト
 
-`Garmin Tests` はPR・main push・手動実行で、`fr55`向けの通常ビルドと
+`Garmin Tests` は `garmin/**` やGarminテストスクリプト変更時のPR・main push、
+および手動実行で、`fr55`向けの通常ビルドと
 `garmin/argus-data-field/source/`・`tests/`の全Monkey Cテストを実行する。
 現在は`tests/MonitorTests.mc`の26件。コンパイルには`--unit-test`、
 実行には`monkeydo ... fr55 -t`を指定し、個別テスト名で絞り込まない。

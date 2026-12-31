@@ -37,12 +37,19 @@ GeoModel createSquareModel() {
 class FakeFileManager extends FileManager {
   FakeFileManager({required this.config});
 
-  final AppConfig config;
+  AppConfig config;
+  final List<AppConfig> savedConfigs = <AppConfig>[];
 
   GeoModel get _model => createSquareModel();
 
   @override
   Future<AppConfig> readConfig() async => config;
+
+  @override
+  Future<void> saveConfig(AppConfig next) async {
+    config = next;
+    savedConfigs.add(next);
+  }
 
   Future<GeoModel?> pickAndLoadGeoJson() async => _model;
 
@@ -161,8 +168,63 @@ class RecordingAlarmVolumeClient implements AlarmVolumeClient {
   }
 }
 
+class RecordingSnoozeReminderClient implements SnoozeReminderClient {
+  RecordingSnoozeReminderClient({
+    this.alarmKitSupported = true,
+    this.prepareResult = true,
+    this.scheduleMethod = 'AlarmKit',
+    this.throwOnSupportsAlarmKit = false,
+    this.throwOnSchedule = false,
+    this.onCall,
+  });
+
+  final bool alarmKitSupported;
+  final bool prepareResult;
+  final String? scheduleMethod;
+  final bool throwOnSupportsAlarmKit;
+  final bool throwOnSchedule;
+  final void Function(String method)? onCall;
+  final List<String> calls = <String>[];
+  final List<int> scheduledDurations = <int>[];
+
+  @override
+  Future<bool> supportsAlarmKit() async {
+    calls.add('supportsAlarmKit');
+    onCall?.call('supportsAlarmKit');
+    if (throwOnSupportsAlarmKit) {
+      throw StateError('supportsAlarmKit unavailable');
+    }
+    return alarmKitSupported;
+  }
+
+  @override
+  Future<bool> prepareSnooze() async {
+    calls.add('prepareSnooze');
+    onCall?.call('prepareSnooze');
+    return prepareResult;
+  }
+
+  @override
+  Future<String?> scheduleSnooze({int durationSeconds = 60}) async {
+    calls.add('scheduleSnooze');
+    scheduledDurations.add(durationSeconds);
+    onCall?.call('scheduleSnooze');
+    if (throwOnSchedule) {
+      throw StateError('scheduleSnooze failed');
+    }
+    return scheduleMethod;
+  }
+
+  @override
+  Future<void> cancelSnooze() async {
+    calls.add('cancelSnooze');
+    onCall?.call('cancelSnooze');
+  }
+}
+
 AppController buildTestController({
   bool hasGeoJson = false,
+  AppConfig? config,
   Notifier? notifier,
   StateSnapshot? snapshot,
   bool? developerMode,
@@ -170,12 +232,14 @@ AppController buildTestController({
   PermissionCoordinator? permissionCoordinator,
   QrImageAnalyzer? qrImageAnalyzer,
   AlarmVolumeClient? alarmVolumeClient,
+  SnoozeReminderClient? snoozeReminderClient,
   CompassService? compassService,
   bool? isAndroid,
+  bool? isIOS,
 }) {
-  final config = createTestConfig();
-  final stateMachine = StateMachine(config: config);
-  final fileManager = FakeFileManager(config: config);
+  final effectiveConfig = config ?? createTestConfig();
+  final stateMachine = StateMachine(config: effectiveConfig);
+  final fileManager = FakeFileManager(config: effectiveConfig);
   final controller = AppController(
     stateMachine: stateMachine,
     locationService: FakeLocationService(),
@@ -190,8 +254,10 @@ AppController buildTestController({
     permissionCoordinator: permissionCoordinator,
     qrImageAnalyzer: qrImageAnalyzer,
     alarmVolumeClient: alarmVolumeClient,
+    snoozeReminderClient: snoozeReminderClient,
     compassService: compassService,
     isAndroid: isAndroid,
+    isIOS: isIOS,
   );
 
   GeoModel? geoModel;
@@ -202,7 +268,7 @@ AppController buildTestController({
   }
 
   controller.debugSeed(
-    config: config,
+    config: effectiveConfig,
     geoJson: geoModel,
     areaIndex: areaIndex,
     snapshot: snapshot,

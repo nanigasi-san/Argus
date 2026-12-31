@@ -10,11 +10,12 @@ class AppConfig {
     required this.gpsAccuracyBadMeters,
     required this.sampleIntervalS,
     required this.alarmVolume,
+    this.alarmSnoozeSeconds = defaultAlarmSnoozeSeconds,
   });
 
   static const defaultInnerBufferM = 0.0;
   static const minInnerBufferM = 0.0;
-  static const maxInnerBufferM = 300.0;
+  static const maxInnerBufferM = 100.0;
   static const currentConfigVersion = 2;
 
   static const defaultLeaveConfirmSamples = 3;
@@ -25,17 +26,22 @@ class AppConfig {
   static const minLeaveConfirmSeconds = 1;
   static const maxLeaveConfirmSeconds = 60;
 
-  static const defaultGpsAccuracyBadMeters = 40.0;
+  static const defaultGpsAccuracyBadMeters = 30.0;
   static const minGpsAccuracyBadMeters = 5.0;
-  static const maxGpsAccuracyBadMeters = 200.0;
+  static const maxGpsAccuracyBadMeters = 50.0;
 
   static const defaultFastSampleIntervalS = 3;
   static const minSampleIntervalS = 1;
   static const maxSampleIntervalS = 60;
 
-  static const defaultAlarmVolume = 0.5;
+  static const defaultAlarmVolume = 1.0;
   static const minAlarmVolume = 0.0;
   static const maxAlarmVolume = 1.0;
+
+  static const defaultAlarmSnoozeSeconds = 60;
+  static const minAlarmSnoozeSeconds = 10;
+  static const maxAlarmSnoozeSeconds = 60;
+  static const alarmSnoozeStepSeconds = 10;
 
   final double innerBufferM;
   final int leaveConfirmSamples;
@@ -43,6 +49,7 @@ class AppConfig {
   final double gpsAccuracyBadMeters;
   final Map<String, int> sampleIntervalS;
   final double alarmVolume;
+  final int alarmSnoozeSeconds;
 
   factory AppConfig.fromJson(Map<String, dynamic> json) {
     return AppConfig(
@@ -71,6 +78,11 @@ class AppConfig {
         fallback: const <String, int>{'fast': defaultFastSampleIntervalS},
       ),
       alarmVolume: _readDouble(json, 'alarm_volume', defaultAlarmVolume),
+      alarmSnoozeSeconds: _readInt(
+        json,
+        'alarm_snooze_seconds',
+        defaultAlarmSnoozeSeconds,
+      ),
     ).normalized();
   }
 
@@ -82,6 +94,7 @@ class AppConfig {
         'gps_accuracy_bad_m': gpsAccuracyBadMeters,
         'sample_interval_s': sampleIntervalS,
         'alarm_volume': alarmVolume,
+        'alarm_snooze_seconds': alarmSnoozeSeconds,
       };
 
   AppConfig normalized() {
@@ -117,6 +130,7 @@ class AppConfig {
         minAlarmVolume,
         maxAlarmVolume,
       ),
+      alarmSnoozeSeconds: _normalizeAlarmSnoozeSeconds(alarmSnoozeSeconds),
     );
   }
 
@@ -190,5 +204,20 @@ class AppConfig {
 
   static int _clampInt(int value, int min, int max) {
     return value.clamp(min, max);
+  }
+
+  static int _normalizeAlarmSnoozeSeconds(int value) {
+    final clamped = _clampInt(
+      value,
+      minAlarmSnoozeSeconds,
+      maxAlarmSnoozeSeconds,
+    );
+    final snapped =
+        (clamped / alarmSnoozeStepSeconds).round() * alarmSnoozeStepSeconds;
+    return _clampInt(
+      snapped,
+      minAlarmSnoozeSeconds,
+      maxAlarmSnoozeSeconds,
+    );
   }
 }

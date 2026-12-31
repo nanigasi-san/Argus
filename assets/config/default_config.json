@@ -2,7 +2,8 @@
   "inner_buffer_m": 0,
   "leave_confirm_samples": 3,
   "leave_confirm_seconds": 10,
-  "gps_accuracy_bad_m": 40,
+  "gps_accuracy_bad_m": 30,
   "sample_interval_s": {"slow": 15, "normal": 8, "fast": 3},
-  "alarm_volume": 0.5
+  "alarm_volume": 1.0,
+  "alarm_snooze_seconds": 60
 }

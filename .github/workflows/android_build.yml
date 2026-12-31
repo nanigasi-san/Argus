@@ -3,6 +3,7 @@ name: Android Build
 on:
   pull_request:
     branches: ["*"]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: ["main"]
   workflow_dispatch:
@@ -17,6 +18,7 @@ concurrency:
 jobs:
   build:
     name: Android Build
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -65,12 +67,13 @@ jobs:
         run: flutter build appbundle --release
 
       - name: Upload Android build
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
           name: android-build-artifacts
           path: build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
       - name: Save Gradle cache
         if: success() && steps.gradle-cache.outputs.cache-hit != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)

@@ -95,12 +95,12 @@ jobs:
           fi
 
       - name: Upload coverage reports
-        if: always()
+        if: failure() || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         uses: actions/upload-artifact@v7
         with:
           name: coverage-report
           path: coverage/lcov.info
-          retention-days: 30
+          retention-days: 7
           if-no-files-found: warn
 
       - name: Upload coverage reports to Codecov

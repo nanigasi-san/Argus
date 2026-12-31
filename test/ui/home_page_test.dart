@@ -1,10 +1,15 @@
+import 'dart:convert';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'package:argus/app_controller.dart';
+import 'package:argus/io/config.dart';
 import 'package:argus/geo/geo_model.dart';
 import 'package:argus/io/log_entry.dart';
+import 'package:argus/platform/location_service.dart' show LocationFix;
 import 'package:argus/platform/notifier.dart';
 import 'package:argus/platform/permission_coordinator.dart';
 import 'package:argus/state_machine/state.dart';
@@ -179,6 +184,8 @@ void main() {
     );
 
     await _pumpHome(tester, outerController);
+    final ring = find.byKey(const Key('finish-race-ring'));
+    final outerSize = tester.getSize(ring);
     expect(find.text('1分間音を停止する'), findsOneWidget);
 
     final innerController = buildTestController(
@@ -193,6 +200,7 @@ void main() {
     );
 
     await _pumpHome(tester, innerController);
+    expect(tester.getSize(ring), outerSize);
     expect(find.text('1分間音を停止する'), findsNothing);
   });
 
@@ -265,10 +273,10 @@ void main() {
     expect(find.text('QRコードを\n読み込む'), findsOneWidget);
     expect(find.text('Created by Kaito YAMADA'), findsOneWidget);
     expect(find.text('Special thanks for K.M, R.M'), findsOneWidget);
-    expect(
-      find.text('お問い合わせ: yamada.orien@gmail.com'),
-      findsOneWidget,
-    );
+    expect(find.text('公式サイト'), findsOneWidget);
+    expect(find.text('お問い合わせ(メール)'), findsOneWidget);
+    expect(find.textContaining('https://argus-lp.vercel.app/'), findsNothing);
+    expect(find.textContaining('yamada.orien@gmail.com'), findsNothing);
     expect(find.text('Start monitoring'), findsNothing);
     expect(find.text('長押しでレース終了'), findsNothing);
   });
@@ -332,7 +340,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
-    expect(find.byKey(const Key('finish-race-progress-fill')), findsOneWidget);
+    expect(find.byKey(const Key('finish-race-ring')), findsOneWidget);
     await shortPress.up();
     await tester.pumpAndSettle();
 
@@ -354,15 +362,153 @@ void main() {
     expect(find.text('QRコードを\n読み込む'), findsOneWidget);
   });
 
+  for (final developer in [false, true]) {
+    for (final reduced in [false, true]) {
+      testWidgets(
+          'finish stops live fixes after a full hold '
+          '(developer=$developer, reduced motion=$reduced)', (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(disableAnimations: reduced);
+        addTearDown(
+            tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+        final compass = FakeCompassService();
+        final controller = buildTestController(
+          hasGeoJson: true,
+          developerMode: developer,
+          compassService: compass,
+          permissionCoordinator: _GrantedPermissionCoordinator(),
+        );
+        addTearDown(compass.dispose);
+        addTearDown(controller.dispose);
+        final location = controller.locationService as FakeLocationService;
+        Future<void> fix(int second, double longitude) async {
+          location.add(LocationFix(
+            latitude: 0.5,
+            longitude: longitude,
+            accuracyMeters: 11.2,
+            timestamp: DateTime.utc(2026, 1, 1, 0, 0, second),
+            monitoringElapsed: Duration(seconds: second),
+          ));
+          compass.add(260 + second.toDouble());
+          await tester.pump();
+        }
+
+        await _pumpHome(tester, controller);
+        await _tapWaitStart(tester);
+        await tester.pumpAndSettle();
+        await fix(0, 0.0004);
+        await tester.pumpAndSettle();
+        expect(controller.isMonitoring, isTrue);
+        expect(controller.snapshot.status, LocationStateStatus.inner);
+        final button = find.byKey(const Key('finish-race-button'));
+        final center = tester.getCenter(button);
+        final fill = find.byKey(const Key('finish-race-ring'));
+        double progress() =>
+            1 - tester.widget<CircularProgressIndicator>(fill).value!;
+        for (var i = 0; i < 2; i++) {
+          final early = await tester.startGesture(center);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 900));
+          expect(progress(), greaterThan(0));
+          await early.up();
+          await tester.pumpAndSettle();
+          expect(progress(), 0);
+          expect(controller.isMonitoring, isTrue);
+        }
+
+        final interrupted = await tester.startGesture(center);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 4900));
+        await interrupted.cancel();
+        await tester.pump();
+        await tester.pumpAndSettle();
+        await fix(1, 0.0006);
+        expect(controller.isMonitoring, isTrue);
+        expect(controller.snapshot.distanceToBoundaryM, closeTo(66.7, 1));
+
+        final hold = await tester.startGesture(center);
+        await tester.pump();
+        for (var second = 2; second <= 5; second++) {
+          await tester.pump(const Duration(seconds: 1));
+          await fix(second, 0.0004 + second * 0.00001);
+          expect(controller.snapshot.timestamp.second, second);
+        }
+        await tester.pump(const Duration(seconds: 2));
+        await hold.up();
+        // Broadcast stream cancellation can complete outside the fake clock.
+        for (var i = 0; i < 2 && !location.hasStopped; i++) {
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(controller.isMonitoring, isFalse);
+        expect(location.hasStopped, isTrue);
+        final stopped = controller.snapshot;
+        expect(stopped.status, LocationStateStatus.waitStart);
+        await fix(8, 1.01);
+        await fix(10, 1.01);
+        await tester.pumpAndSettle();
+        expect(controller.snapshot, same(stopped));
+        expect(find.text('スタート待機'), findsOneWidget);
+      });
+    }
+  }
+
+  testWidgets('reduced motion keeps the five-second finish threshold',
+      (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final controller = buildTestController(
+      hasGeoJson: true,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.inner,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await _pumpHome(tester, controller);
+    final button = find.byKey(const Key('finish-race-button'));
+    final fill = find.byKey(const Key('finish-race-ring'));
+    double progress() =>
+        1 - tester.widget<CircularProgressIndicator>(fill).value!;
+    await tester.ensureVisible(button);
+    final center = tester.getCenter(button);
+    final first = await tester.startGesture(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(progress(), closeTo(250 / 5100, .001));
+    expect(controller.snapshot.status, LocationStateStatus.inner);
+    await first.up();
+    await tester.pumpAndSettle();
+    expect(progress(), 0);
+    expect(controller.snapshot.status, LocationStateStatus.inner);
+
+    final retry = await tester.startGesture(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 4999));
+    expect(progress(), closeTo(4999 / 5100, .001));
+    expect(controller.snapshot.status, LocationStateStatus.inner);
+    await tester.pump(const Duration(milliseconds: 1));
+    await retry.up();
+    await tester.pumpAndSettle();
+    expect(controller.snapshot.status, LocationStateStatus.waitStart);
+  });
+
   testWidgets('contact link shows snackbar when mail app cannot open',
       (tester) async {
     await mockUrlLauncher(launchResult: false);
     final controller = buildTestController(hasGeoJson: true);
 
     await _pumpHome(tester, controller);
-    await tester.ensureVisible(find.text('お問い合わせ: yamada.orien@gmail.com'));
+    await tester.ensureVisible(find.text('お問い合わせ(メール)'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('お問い合わせ: yamada.orien@gmail.com'));
+    await tester.tap(find.text('お問い合わせ(メール)'));
     await tester.pumpAndSettle();
 
     expect(find.text('メールアプリを開けませんでした。'), findsOneWidget);
@@ -532,7 +678,9 @@ void main() {
     expect(find.text('バックグラウンド位置情報の開示'), findsNothing);
   });
 
-  testWidgets('permission card setup action opens disclosure', (tester) async {
+  testWidgets(
+      'permission card shows only incomplete permission sections and opens disclosure',
+      (tester) async {
     final controller = buildTestController(
       hasGeoJson: true,
       permissionState: const MonitoringPermissionState(
@@ -544,10 +692,70 @@ void main() {
     );
 
     await _pumpHome(tester, controller);
-    await tester.tap(find.text('監視開始前に設定する'));
+    expect(find.byKey(const Key('permission-item-location-services')),
+        findsNothing);
+    expect(find.byKey(const Key('permission-item-location-always')),
+        findsOneWidget);
+    expect(find.byKey(const Key('permission-item-notification')),
+        findsOneWidget);
+    expect(find.text('位置情報：「常に許可」'), findsOneWidget);
+    expect(find.text('通知：「許可」'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
     await tester.pumpAndSettle();
 
     expect(find.text('バックグラウンド位置情報の開示'), findsOneWidget);
+  });
+
+  testWidgets('permission card opens location settings when services are off',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator();
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: false,
+      ),
+    );
+
+    await _pumpHome(tester, controller);
+    expect(find.byKey(const Key('permission-item-location-services')),
+        findsOneWidget);
+    expect(find.byKey(const Key('permission-item-location-always')),
+        findsNothing);
+    expect(find.byKey(const Key('permission-item-notification')), findsNothing);
+    expect(find.text('端末の位置情報：「オン」'), findsOneWidget);
+
+    await tester
+        .tap(find.byKey(const Key('permission-item-location-services')));
+    await tester.pumpAndSettle();
+
+    expect(coordinator.openLocationSettingsCount, 1);
+  });
+
+  testWidgets('permission card shows snackbar when location settings fail',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator(locationResult: false);
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: false,
+      ),
+    );
+
+    await _pumpHome(tester, controller);
+    await tester
+        .tap(find.byKey(const Key('permission-item-location-services')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('位置情報設定を開けませんでした。'), findsOneWidget);
   });
 
   testWidgets('iOS permission card opens settings only after user action',
@@ -566,8 +774,9 @@ void main() {
     );
 
     await _pumpHome(tester, controller, platform: TargetPlatform.iOS);
+    expect(find.text('位置情報：「常に」'), findsOneWidget);
     expect(coordinator.openSettingsCount, 0);
-    await tester.tap(find.text('アプリ設定を開く'));
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
     await tester.pumpAndSettle();
 
     expect(coordinator.openSettingsCount, 1);
@@ -588,16 +797,106 @@ void main() {
     );
 
     await _pumpHome(tester, controller, platform: TargetPlatform.iOS);
-    await tester.tap(find.text('アプリ設定を開く'));
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
     await tester.pumpAndSettle();
 
     expect(find.text('アプリ設定を開けませんでした。'), findsOneWidget);
   });
 
-  testWidgets('iOS hides settings before a permission request is denied',
+  testWidgets('permission card opens app settings when notifications permanently denied',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator();
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.permanentlyDenied,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: true,
+      ),
+    );
+
+    await _pumpHome(tester, controller);
+    expect(find.text('通知の設定'), findsOneWidget);
+    expect(find.byKey(const Key('permission-item-notification')),
+        findsOneWidget);
+    expect(find.byKey(const Key('permission-item-location-always')),
+        findsNothing);
+    expect(find.byKey(const Key('permission-item-location-services')),
+        findsNothing);
+
+    await tester.tap(find.byKey(const Key('permission-item-notification')));
+    await tester.pumpAndSettle();
+
+    expect(coordinator.openSettingsCount, 1);
+  });
+
+  testWidgets('permission card requests notification permission and hides once granted',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator(
+      notificationAfterRequest: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: true,
+      ),
+    );
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.denied,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: true,
+      ),
+    );
+
+    await _pumpHome(tester, controller);
+    expect(find.byKey(const Key('permission-item-notification')),
+        findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('permission-item-notification')));
+    await tester.pumpAndSettle();
+
+    expect(coordinator.requestNotificationCount, 1);
+    expect(find.byKey(const Key('monitoring-permission-card')), findsNothing);
+  });
+
+  testWidgets('second finger does not interrupt five-second finish hold',
       (tester) async {
     final controller = buildTestController(
       hasGeoJson: true,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.inner,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await _pumpHome(tester, controller);
+    final button = find.byKey(const Key('finish-race-button'));
+    await tester.ensureVisible(button);
+    final center = tester.getCenter(button);
+
+    final firstFinger = await tester.startGesture(center);
+    await tester.pump(const Duration(seconds: 3));
+    final secondFinger = await tester.startGesture(center + const Offset(8, 0));
+    await tester.pump(const Duration(milliseconds: 200));
+    await secondFinger.up();
+    await tester.pump(const Duration(milliseconds: 1800));
+    expect(controller.snapshot.status, LocationStateStatus.waitStart);
+    await firstFinger.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('iOS opens disclosure before a permission request is denied',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator();
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
       permissionState: const MonitoringPermissionState(
         notificationStatus: PermissionStatus.granted,
         locationWhenInUseStatus: PermissionStatus.denied,
@@ -608,8 +907,11 @@ void main() {
 
     await _pumpHome(tester, controller, platform: TargetPlatform.iOS);
 
-    expect(find.text('監視開始前に設定する'), findsOneWidget);
-    expect(find.text('アプリ設定を開く'), findsNothing);
+    expect(find.text('位置情報：「常に」'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('permission-item-location-always')));
+    await tester.pumpAndSettle();
+    expect(coordinator.openSettingsCount, 0);
+    expect(find.text('バックグラウンド位置情報の開示'), findsOneWidget);
   });
 
   testWidgets('tapping wait-start status starts monitoring when permitted',
@@ -743,6 +1045,7 @@ void main() {
       (tester) async {
     final controller = buildTestController(
       hasGeoJson: true,
+      developerMode: true,
       permissionCoordinator: _GrantedPermissionCoordinator(),
       alarmVolumeClient: RecordingAlarmVolumeClient(throwOnCheck: true),
       isAndroid: true,
@@ -767,7 +1070,7 @@ void main() {
     );
   });
 
-  testWidgets('non-Android start is not blocked by alarm volume check',
+  testWidgets('desktop start is not blocked by alarm volume check',
       (tester) async {
     final alarmVolumeClient = RecordingAlarmVolumeClient(
       states: const [
@@ -779,6 +1082,7 @@ void main() {
       permissionCoordinator: _GrantedPermissionCoordinator(),
       alarmVolumeClient: alarmVolumeClient,
       isAndroid: false,
+      isIOS: false,
       snapshot: StateSnapshot(
         status: LocationStateStatus.waitStart,
         timestamp: DateTime.utc(2024, 1, 1),
@@ -793,6 +1097,172 @@ void main() {
 
     expect(locationService.hasStarted, isTrue);
     expect(alarmVolumeClient.checkCount, 0);
+  });
+
+  testWidgets('low iOS media volume shows advisory dialog and allows starting',
+      (tester) async {
+    final alarmVolumeClient = RecordingAlarmVolumeClient(
+      states: const [
+        AlarmVolumeState(current: 20, max: 100, percent: 0.2),
+      ],
+    );
+    final snoozeClient = RecordingSnoozeReminderClient();
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: _GrantedPermissionCoordinator(),
+      alarmVolumeClient: alarmVolumeClient,
+      snoozeReminderClient: snoozeClient,
+      isAndroid: false,
+      isIOS: true,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.waitStart,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+    final locationService = controller.locationService as FakeLocationService;
+
+    await _pumpHome(tester, controller, platform: TargetPlatform.iOS);
+    await _tapWaitStart(tester);
+    await tester.pumpAndSettle();
+
+    expect(locationService.hasStarted, isFalse);
+    expect(find.text('メディア音量が低くなっています'), findsOneWidget);
+
+    await tester.tap(find.text('戻る'));
+    await tester.pumpAndSettle();
+    expect(locationService.hasStarted, isFalse);
+
+    await _tapWaitStart(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('監視を開始'));
+    await tester.pumpAndSettle();
+
+    expect(locationService.hasStarted, isTrue);
+    expect(snoozeClient.calls, contains('prepareSnooze'));
+  });
+
+  testWidgets(
+      'starting with app alarm volume below 100% prompts and applies 100% on Yes',
+      (tester) async {
+    final config = AppConfig(
+      innerBufferM: 5,
+      leaveConfirmSamples: 1,
+      leaveConfirmSeconds: 1,
+      gpsAccuracyBadMeters: 50,
+      sampleIntervalS: const {'fast': 1},
+      alarmVolume: 0.5,
+    );
+    final controller = buildTestController(
+      hasGeoJson: true,
+      config: config,
+      permissionCoordinator: _GrantedPermissionCoordinator(),
+      isAndroid: false,
+      isIOS: false,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.waitStart,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+    final locationService = controller.locationService as FakeLocationService;
+    final fileManager = controller.fileManager as FakeFileManager;
+
+    await _pumpHome(tester, controller);
+    await _tapWaitStart(tester);
+    await tester.pumpAndSettle();
+
+    expect(locationService.hasStarted, isFalse);
+    expect(find.text('今の設定音量は50%です。100%にしますか？'), findsOneWidget);
+    final yesButton = find.byKey(const Key('confirmFullVolumeYesButton'));
+    final noButton = find.byKey(const Key('confirmFullVolumeNoButton'));
+    expect(yesButton, findsOneWidget);
+    expect(noButton, findsOneWidget);
+    expect(find.text('はい'), findsOneWidget);
+    expect(find.text('いいえ(動作テストでの利用)'), findsOneWidget);
+    expect(
+      tester.getSize(yesButton).height,
+      greaterThan(tester.getSize(noButton).height),
+    );
+
+    await tester.tap(yesButton);
+    await tester.pumpAndSettle();
+
+    expect(controller.config?.alarmVolume, 1.0);
+    expect(fileManager.savedConfigs.last.alarmVolume, 1.0);
+    expect(locationService.hasStarted, isTrue);
+  });
+
+  testWidgets(
+      'starting with app alarm volume below 100% keeps volume on No and starts',
+      (tester) async {
+    final config = AppConfig(
+      innerBufferM: 5,
+      leaveConfirmSamples: 1,
+      leaveConfirmSeconds: 1,
+      gpsAccuracyBadMeters: 50,
+      sampleIntervalS: const {'fast': 1},
+      alarmVolume: 0.3,
+    );
+    final controller = buildTestController(
+      hasGeoJson: true,
+      config: config,
+      permissionCoordinator: _GrantedPermissionCoordinator(),
+      isAndroid: false,
+      isIOS: false,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.waitStart,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+    final locationService = controller.locationService as FakeLocationService;
+    final fileManager = controller.fileManager as FakeFileManager;
+
+    await _pumpHome(tester, controller);
+    await _tapWaitStart(tester);
+    await tester.pumpAndSettle();
+
+    expect(find.text('今の設定音量は30%です。100%にしますか？'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('confirmFullVolumeNoButton')));
+    await tester.pumpAndSettle();
+
+    expect(controller.config?.alarmVolume, 0.3);
+    expect(fileManager.savedConfigs, isEmpty);
+    expect(locationService.hasStarted, isTrue);
+  });
+
+  testWidgets('snooze button reflects custom mute duration label',
+      (tester) async {
+    final config = AppConfig(
+      innerBufferM: 5,
+      leaveConfirmSamples: 1,
+      leaveConfirmSeconds: 1,
+      gpsAccuracyBadMeters: 50,
+      sampleIntervalS: const {'fast': 1},
+      alarmVolume: 1.0,
+      alarmSnoozeSeconds: 20,
+    );
+    final controller = buildTestController(
+      hasGeoJson: true,
+      config: config,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.outer,
+        timestamp: DateTime.utc(2024, 1, 1),
+        geoJsonLoaded: true,
+      ),
+    );
+
+    await _pumpHome(tester, controller);
+    expect(find.text('20秒間音を停止する'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('20秒間音を停止する'));
+    await tester.tap(find.text('20秒間音を停止する'));
+    await tester.pump();
+
+    expect(find.text('20秒間ミュート中'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump();
   });
 
   testWidgets('sound settings failure shows snackbar', (tester) async {
@@ -836,12 +1306,15 @@ void main() {
     expect(find.text('QRコードを読み込む'), findsOneWidget);
   });
 
-  testWidgets('overflow menu opens settings page', (tester) async {
+  testWidgets('overflow menu opens settings page and omits Garmin transfer',
+      (tester) async {
     final controller = buildTestController(hasGeoJson: true);
 
     await _pumpHome(tester, controller);
     await tester.tap(find.byType(PopupMenuButton<int>));
     await tester.pumpAndSettle();
+    expect(find.text('GARMINに送る'), findsNothing);
+    expect(find.text('QRコードを生成'), findsOneWidget);
     await tester.tap(find.text('設定'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -950,6 +1423,312 @@ void main() {
       expect(find.text(status.name), findsNothing);
     }
   });
+
+  testWidgets(
+      'official site link launches external URL and shows error on failure',
+      (tester) async {
+    final calls = await mockUrlLauncher(launchResult: true);
+    final controller = buildTestController(hasGeoJson: true);
+    await _pumpHome(tester, controller);
+
+    await tester.tap(find.byKey(const Key('officialSiteLink')));
+    await tester.pumpAndSettle();
+
+    expect(
+      calls.any((call) =>
+          call.method.toLowerCase().contains('launch') &&
+          call.arguments.toString().contains('https://argus-lp.vercel.app/')),
+      isTrue,
+    );
+    controller.dispose();
+
+    await mockUrlLauncher(launchResult: false);
+    final failController = buildTestController(hasGeoJson: true);
+    await _pumpHome(tester, failController);
+
+    await tester.tap(find.byKey(const Key('officialSiteLink')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('公式サイトを開けませんでした。'), findsOneWidget);
+    failController.dispose();
+  });
+
+  testWidgets(
+      'phone home hides Garmin compatibility errors and collapses warnings into modal',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // Wide polygon (>100km) that fails Garmin local coord bounds AND triggers W_LONG_EDGE warning
+    const wideGeoJson = '''
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[139.0, 35.0], [140.5, 35.0], [140.5, 36.5], [139.0, 36.5], [139.0, 35.0]]]
+      }
+    }
+  ]
+}
+''';
+    final config = createTestConfig();
+    final controller = AppController(
+      stateMachine: StateMachine(config: config),
+      locationService: FakeLocationService(),
+      fileManager: _CustomGeoJsonFileManager(
+        config: config,
+        geoJsonText: wideGeoJson,
+      ),
+      logger: FakeEventLogger(),
+      notifier: Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: FakeAlarmPlayer(),
+        vibrationPlayer: FakeVibrationPlayer(),
+      ),
+    );
+    controller.debugSeed(
+      config: config,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: true,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await controller.reloadGeoJsonFromPicker();
+
+    await _pumpHome(tester, controller);
+
+    // No Garmin compatibility check or message in standalone phone mode
+    expect(find.textContaining('Garmin非対応'), findsNothing);
+    expect(find.textContaining('Garmin'), findsNothing);
+    // Warnings are collapsed into a compact single-line trigger, not expanded inline
+    expect(find.byKey(const Key('validation-summary-trigger')), findsOneWidget);
+    expect(find.textContaining('辺の長さが'), findsNothing);
+
+    // Entire screen including footer fits without scrolling
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    expect(scrollable.position.maxScrollExtent, 0);
+    for (final label in [
+      'ファイルを\n読み込む',
+      'Created by Kaito YAMADA',
+      '公式サイト',
+      'お問い合わせ(メール)',
+    ]) {
+      final bounds = tester.getRect(find.text(label));
+      expect(bounds.top, greaterThan(0));
+      expect(bounds.bottom, lessThanOrEqualTo(844));
+    }
+
+    // Tapping collapsed pill opens modal with full warning details
+    await tester.tap(find.byKey(const Key('validation-summary-trigger')));
+    await tester.pumpAndSettle();
+    expect(find.text('コースデータの注意'), findsOneWidget);
+    expect(find.textContaining('辺の長さが'), findsWidgets);
+
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+    expect(find.text('コースデータの注意'), findsNothing);
+  });
+
+  testWidgets(
+      'all elements including footer fit without scrolling when permissions are granted (waitStart and outer)',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final waitController = buildTestController(
+      hasGeoJson: true,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.waitStart,
+        timestamp: DateTime.utc(2026, 12, 29),
+        geoJsonLoaded: true,
+      ),
+    );
+    addTearDown(waitController.dispose);
+    await _pumpHome(tester, waitController);
+
+    expect(
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position
+          .maxScrollExtent,
+      0,
+    );
+    for (final label in [
+      'スタート待機',
+      'ファイルを\n読み込む',
+      'Created by Kaito YAMADA',
+      '公式サイト',
+      'お問い合わせ(メール)',
+    ]) {
+      final rect = tester.getRect(find.text(label));
+      expect(rect.top, greaterThan(0));
+      expect(rect.bottom, lessThanOrEqualTo(844));
+    }
+
+    final outerController = buildTestController(
+      hasGeoJson: true,
+      snapshot: StateSnapshot(
+        status: LocationStateStatus.outer,
+        timestamp: DateTime.utc(2026, 12, 29),
+        distanceToBoundaryM: 457,
+        bearingToBoundaryDeg: 180,
+        geoJsonLoaded: true,
+      ),
+    );
+    addTearDown(outerController.dispose);
+    await _pumpHome(tester, outerController);
+
+    expect(
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position
+          .maxScrollExtent,
+      0,
+    );
+    for (final label in [
+      '長押しでレース終了',
+      '1分間音を停止する',
+      'Created by Kaito YAMADA',
+      '公式サイト',
+      'お問い合わせ(メール)',
+    ]) {
+      final rect = tester.getRect(find.text(label));
+      expect(rect.top, greaterThan(0));
+      expect(rect.bottom, lessThanOrEqualTo(844));
+    }
+  });
+
+  testWidgets(
+      'normal warning-free course hides validation chip, fits small phones, and survives tiny split-screen sizes',
+      (tester) async {
+    // 1. iPhone SE (375x667) fits waitStart without scrolling and shows no warning chip
+    tester.view.physicalSize = const Size(375, 667);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // Realistic ~500m x ~500m course (edges > 1m and < 50km, area > 100m^2 -> 0 warnings)
+    const normalCourseGeoJson = '''
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[139.0, 35.0], [139.005, 35.0], [139.005, 35.005], [139.0, 35.005], [139.0, 35.0]]]
+      }
+    }
+  ]
+}
+''';
+    final config = createTestConfig();
+    final controller = AppController(
+      stateMachine: StateMachine(config: config),
+      locationService: FakeLocationService(),
+      fileManager: _CustomGeoJsonFileManager(
+        config: config,
+        geoJsonText: normalCourseGeoJson,
+      ),
+      logger: FakeEventLogger(),
+      notifier: Notifier(
+        notificationsClient: FakeLocalNotificationsClient(),
+        alarmPlayer: FakeAlarmPlayer(),
+        vibrationPlayer: FakeVibrationPlayer(),
+      ),
+    );
+    controller.debugSeed(
+      config: config,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: true,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await controller.reloadGeoJsonFromPicker();
+    await _pumpHome(tester, controller);
+
+    expect(find.byKey(const Key('validation-summary-trigger')), findsNothing);
+    expect(
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position
+          .maxScrollExtent,
+      0,
+    );
+    expect(
+      tester.getRect(find.text('公式サイト')).bottom,
+      lessThanOrEqualTo(667),
+    );
+
+    // 2. Tiny split-screen / floating window (<200dp wide) does not throw clamp ArgumentError
+    tester.view.physicalSize = const Size(180, 320);
+    await _pumpHome(tester, controller);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'iOS permission card opens app settings when location services are disabled',
+      (tester) async {
+    final coordinator = _SettingsPermissionCoordinator();
+    final controller = buildTestController(
+      hasGeoJson: true,
+      permissionCoordinator: coordinator,
+      permissionState: const MonitoringPermissionState(
+        notificationStatus: PermissionStatus.granted,
+        locationWhenInUseStatus: PermissionStatus.granted,
+        locationAlwaysStatus: PermissionStatus.granted,
+        locationServicesEnabled: false,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await _pumpHome(tester, controller, platform: TargetPlatform.iOS);
+    expect(find.byKey(const Key('permission-item-location-services')),
+        findsOneWidget);
+
+    await tester
+        .tap(find.byKey(const Key('permission-item-location-services')));
+    await tester.pumpAndSettle();
+
+    expect(coordinator.openSettingsCount, 1);
+    expect(coordinator.openLocationSettingsCount, 0);
+  });
+}
+
+class _CustomGeoJsonFileManager extends FakeFileManager {
+  _CustomGeoJsonFileManager({
+    required super.config,
+    required this.geoJsonText,
+  });
+
+  final String geoJsonText;
+
+  @override
+  Future<XFile?> pickGeoJsonFile() async {
+    return XFile.fromData(
+      utf8.encode(geoJsonText),
+      name: 'wide.geojson',
+      mimeType: 'application/geo+json',
+      path: 'wide.geojson',
+    );
+  }
 }
 
 class _DisplayOnlyHomeController extends AppController {
@@ -1023,14 +1802,40 @@ class _GrantedPermissionCoordinator extends PermissionCoordinator {
 }
 
 class _SettingsPermissionCoordinator extends PermissionCoordinator {
-  _SettingsPermissionCoordinator({this.result = true});
+  _SettingsPermissionCoordinator({
+    this.result = true,
+    this.locationResult = true,
+    this.notificationAfterRequest,
+  });
 
   final bool result;
+  final bool locationResult;
+  final MonitoringPermissionState? notificationAfterRequest;
   int openSettingsCount = 0;
+  int openLocationSettingsCount = 0;
+  int requestNotificationCount = 0;
 
   @override
   Future<bool> openSettings() async {
     openSettingsCount += 1;
     return result;
+  }
+
+  @override
+  Future<bool> openLocationSettings() async {
+    openLocationSettingsCount += 1;
+    return locationResult;
+  }
+
+  @override
+  Future<MonitoringPermissionState> requestNotificationPermission() async {
+    requestNotificationCount += 1;
+    return notificationAfterRequest ??
+        const MonitoringPermissionState(
+          notificationStatus: PermissionStatus.granted,
+          locationWhenInUseStatus: PermissionStatus.granted,
+          locationAlwaysStatus: PermissionStatus.granted,
+          locationServicesEnabled: true,
+        );
   }
 }
